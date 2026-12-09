@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Lectrube</string>
+    <string name="nav_feed">Home</string>
+    <string name="nav_channels">Channels</string>
+    <string name="nav_timetable">Plan</string>
+    <string name="nav_notes">Notes</string>
+    <string name="nav_progress">Library</string>
+    <string name="notification_channel_study_name">Study Reminders</string>
+    <string name="notification_channel_study_desc">Reminders for scheduled study blocks and Pomodoro sessions</string>
+</resources>

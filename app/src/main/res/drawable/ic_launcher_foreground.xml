@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Top stacked deck card (muted slate) -->
+    <path
+        android:fillColor="#384152"
+        android:pathData="M43,26 H65 A4,4 0 0 1 69,30 V36 H39 V30 A4,4 0 0 1 43,26 Z" />
+
+    <!-- Middle stacked deck card (FocusDeck mint-teal accent) -->
+    <path
+        android:fillColor="#4FD1C5"
+        android:pathData="M39.5,31 H68.5 A5.5,5.5 0 0 1 74,36.5 V43 H34 V36.5 A5.5,5.5 0 0 1 39.5,31 Z" />
+
+    <!-- Soft drop shadow behind primary media card -->
+    <path
+        android:fillColor="#08090B"
+        android:fillAlpha="0.45"
+        android:pathData="M40,34.8 H68 A10,10 0 0 1 78,44.8 V69.2 A10,10 0 0 1 68,79.2 H40 A10,10 0 0 1 30,69.2 V44.8 A10,10 0 0 1 40,34.8 Z" />
+
+    <!-- Primary crimson card -->
+    <path
+        android:fillColor="#E53935"
+        android:pathData="M40,36 H68 A10,10 0 0 1 78,46 V67 A10,10 0 0 1 68,77 H40 A10,10 0 0 1 30,67 V46 A10,10 0 0 1 40,36 Z" />
+
+    <!-- Upper coral sheen for depth -->
+    <path
+        android:fillColor="#FF4F4B"
+        android:fillAlpha="0.55"
+        android:pathData="M40,36 H68 A10,10 0 0 1 78,46 V53 C64,57 44,57 30,53 V46 A10,10 0 0 1 40,36 Z" />
+
+    <!-- Subtle dark shadow under play prism -->
+    <path
+        android:fillColor="#7F1D1D"
+        android:fillAlpha="0.45"
+        android:pathData="M48.5,47.3 L64.5,56.6 A1.4,1.4 0 0 1 64.5,59.0 L48.5,68.3 A1.4,1.4 0 0 1 46.4,67.1 V48.5 A1.4,1.4 0 0 1 48.5,47.3 Z" />
+
+    <!-- Crisp white Play prism centered on primary card (54, 56.5) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48.5,46.0 L64.5,55.3 A1.4,1.4 0 0 1 64.5,57.7 L48.5,67.0 A1.4,1.4 0 0 1 46.4,65.8 V47.2 A1.4,1.4 0 0 1 48.5,46.0 Z" />
+</vector>

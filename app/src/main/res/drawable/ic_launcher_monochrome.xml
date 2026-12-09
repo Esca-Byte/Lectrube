@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Top stacked deck bar -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M41,26 H67 A2,2 0 0 1 69,28 V29.2 H39 V28 A2,2 0 0 1 41,26 Z" />
+
+    <!-- Middle stacked deck bar -->
+    <path
+        android:fillColor="#000000"
+        android:pathData="M36.5,31.2 H71.5 A2.5,2.5 0 0 1 74,33.7 V34.8 H34 V33.7 A2.5,2.5 0 0 1 36.5,31.2 Z" />
+
+    <!-- Main card with knocked-out play triangle -->
+    <path
+        android:fillColor="#000000"
+        android:fillType="evenOdd"
+        android:pathData="M40,36 H68 A10,10 0 0 1 78,46 V67 A10,10 0 0 1 68,77 H40 A10,10 0 0 1 30,67 V46 A10,10 0 0 1 40,36 Z M48.5,46.0 L64.5,55.3 A1.4,1.4 0 0 1 64.5,57.7 L48.5,67.0 A1.4,1.4 0 0 1 46.4,65.8 V47.2 A1.4,1.4 0 0 1 48.5,46.0 Z" />
+</vector>
