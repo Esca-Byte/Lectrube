@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,22 +31,18 @@ import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,13 +61,15 @@ import coil.compose.AsyncImage
 import com.example.data.local.entity.CachedPlaylistEntity
 import com.example.data.local.entity.CachedVideoEntity
 import com.example.ui.components.CreatorInitialAvatar
+import com.example.ui.components.DismissibleStatusBanner
 import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.PlaylistLecturesBottomSheet
 import com.example.ui.components.StudioPill
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MediaHudBackdrop
 import com.example.viewmodel.ChannelDetailViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChannelDetailScreen(
     viewModel: ChannelDetailViewModel,
@@ -83,12 +83,18 @@ fun ChannelDetailScreen(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.statusBars
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .windowInsetsPadding(WindowInsets.navigationBars)
+                .windowInsetsPadding(WindowInsets.navigationBars),
+            contentAlignment = Alignment.TopCenter
         ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 820.dp)
+                    .fillMaxSize()
+            ) {
             // Minimal Editorial Top Row
             Row(
                 modifier = Modifier
@@ -110,49 +116,31 @@ fun ChannelDetailScreen(
 
                 IconButton(
                     onClick = { viewModel.refreshChannel() },
+                    enabled = !state.isLoading,
                     modifier = Modifier.testTag("channel_detail_refresh")
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = "Refresh channel",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    if (state.isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh channel",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
             AnimatedVisibility(visible = state.statusMessage != null) {
                 state.statusMessage?.let { msg ->
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 4.dp),
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { viewModel.dismissStatus() },
-                                modifier = Modifier.size(24.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss",
-                                    modifier = Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
+                    DismissibleStatusBanner(
+                        message = msg,
+                        onDismiss = { viewModel.dismissStatus() },
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                    )
                 }
             }
 
@@ -165,7 +153,8 @@ fun ChannelDetailScreen(
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.extraLarge,
-                        color = MaterialTheme.colorScheme.surface
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     ) {
                         Column(
                             modifier = Modifier
@@ -336,93 +325,20 @@ fun ChannelDetailScreen(
                 item { Spacer(modifier = Modifier.height(28.dp)) }
             }
         }
+        }
     }
 
     // Playlist Lectures Bottom Sheet
     state.activePlaylist?.let { playlist ->
-        ModalBottomSheet(
-            onDismissRequest = { viewModel.closePlaylist() },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = playlist.title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${playlist.channelName} · ${playlist.videoCount} lectures",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (state.isPlaylistLoading && state.activePlaylistVideos.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(strokeWidth = 2.5.dp)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(360.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(state.activePlaylistVideos, key = { it.videoId }) { video ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .clickable {
-                                        viewModel.closePlaylist()
-                                        viewModel.prepareAndOpenVideo(video, onOpenVideo)
-                                    },
-                                shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = video.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = formatDurationSeconds(video.durationSeconds),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    IconButton(onClick = { viewModel.toggleVideoQueue(video) }) {
-                                        val queued = video.videoId in state.queuedVideoIds
-                                        Icon(
-                                            imageVector = if (queued) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                            contentDescription = "Toggle queue",
-                                            tint = if (queued) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        PlaylistLecturesBottomSheet(
+            playlist = playlist,
+            videos = state.activePlaylistVideos,
+            isLoading = state.isPlaylistLoading,
+            onDismiss = { viewModel.closePlaylist() },
+            onOpenVideo = { video -> viewModel.prepareAndOpenVideo(video, onOpenVideo) },
+            onToggleQueue = { video -> viewModel.toggleVideoQueue(video) },
+            isVideoQueued = { video -> video.videoId in state.queuedVideoIds }
+        )
     }
 }
 
@@ -440,7 +356,8 @@ private fun ChannelVideoCard(
             .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onPlay),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Column {
             Box(
@@ -463,7 +380,7 @@ private fun ChannelVideoCard(
                             .align(Alignment.BottomEnd)
                             .padding(10.dp),
                         shape = MaterialTheme.shapes.extraSmall,
-                        color = Color(0xCC121110)
+                        color = MediaHudBackdrop
                     ) {
                         Text(
                             text = formatDurationSeconds(video.durationSeconds),
@@ -506,7 +423,7 @@ private fun ChannelVideoCard(
 
                 IconButton(
                     onClick = onToggleQueue,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (isQueued) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -530,7 +447,8 @@ private fun ChannelPlaylistCard(
             .clip(MaterialTheme.shapes.large)
             .clickable(onClick = onClick),
         shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Row(
             modifier = Modifier

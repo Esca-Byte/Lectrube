@@ -20,15 +20,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,9 +42,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.Login
@@ -63,9 +69,11 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Speed
@@ -74,8 +82,10 @@ import androidx.compose.material.icons.filled.ThumbUpOffAlt
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -90,6 +100,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -113,8 +124,11 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.toRect
@@ -128,6 +142,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.data.extractor.TranscriptCue
 import com.example.data.extractor.VideoCommentItem
 import com.example.data.extractor.YouTubeExtractorService
 import com.example.data.local.VideoFitMode
@@ -140,23 +155,21 @@ import com.example.ui.components.AudioOnlyCoverViewport
 import com.example.ui.components.ChapterMarkedSeekBar
 import com.example.ui.components.ChaptersStrip
 import com.example.ui.components.CreatorInitialAvatar
+import com.example.ui.components.DismissibleStatusBanner
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FluxVideoGestureAndHudOverlay
 import com.example.ui.components.LectureDownloadSheet
 import com.example.ui.components.PlaybackSettingsSheet
-import com.example.ui.components.PlaybackSpeedPickerSheet
 import com.example.ui.components.SleepTimerSheet
 import com.example.ui.components.SponsorBlockSkipBanner
 import com.example.ui.components.StudioPill
 import com.example.ui.components.StudioSectionLabel
-import com.example.ui.components.SubtitleTrackPickerSheet
-import com.example.ui.components.VideoFitModePickerSheet
-import com.example.ui.components.VideoQualityPickerSheet
 import com.example.ui.components.WrapChipRow
 import com.example.ui.components.YouTubeSignInDialog
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.components.formatTimestampSeconds
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MediaHudBackdrop
 import com.example.viewmodel.PlayerUiState
 import com.example.viewmodel.PlayerViewModel
 import com.pierfrancescosoffritti.androidyoutubeplayer.core.player.PlayerConstants
@@ -168,6 +181,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 private enum class PlayerWorkspaceTab(val label: String, val icon: ImageVector) {
     NOTEBOOK("Notes", Icons.Outlined.EditNote),
+    TRANSCRIPT("Transcript", Icons.Filled.ClosedCaption),
     OVERVIEW("Overview", Icons.Filled.Info),
     COMMENTS("Comments", Icons.AutoMirrored.Filled.Comment),
     UP_NEXT("Up Next", Icons.AutoMirrored.Filled.PlaylistPlay)
@@ -194,21 +208,23 @@ fun PlayerScreen(
     var draftNoteText by remember { mutableStateOf("") }
     var capturedTimestampSeconds by remember { mutableLongStateOf(state.initialSeekSeconds) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var showQualitySheet by remember { mutableStateOf(false) }
-    var showSpeedSheet by remember { mutableStateOf(false) }
-    var showFitModeSheet by remember { mutableStateOf(false) }
-    var showCaptionsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showYouTubeSignInDialog by remember { mutableStateOf(false) }
     var iframeReloadNonce by remember { mutableLongStateOf(0L) }
 
-    // Lazy-load comments only when the user taps the Comments tab
+    // Lazy-load comments / transcript only when the user opens those tabs
     LaunchedEffect(activeTab, state.showCommentsInPlayer) {
         if (activeTab == PlayerWorkspaceTab.COMMENTS && state.showCommentsInPlayer) {
             viewModel.ensureCommentsLoaded()
         } else if (activeTab == PlayerWorkspaceTab.COMMENTS && !state.showCommentsInPlayer) {
             activeTab = PlayerWorkspaceTab.NOTEBOOK
+        }
+    }
+
+    LaunchedEffect(activeTab, state.subtitleTracks, state.selectedSubtitleLanguage, state.engineMode) {
+        if (activeTab == PlayerWorkspaceTab.TRANSCRIPT) {
+            viewModel.ensureTranscriptLoaded()
         }
     }
 
@@ -324,12 +340,7 @@ fun PlayerScreen(
                 activity = activity,
                 isFullscreen = true,
                 iframeReloadNonce = iframeReloadNonce,
-                onToggleFullscreen = { isFullscreen = false },
-                onOpenSpeedPicker = { showSpeedSheet = true },
-                onOpenQualityPicker = { showQualitySheet = true },
-                onOpenFitModePicker = { showFitModeSheet = true },
-                onOpenCaptionsPicker = { showCaptionsSheet = true },
-                onOpenSleepTimer = { showSleepTimerSheet = true }
+                onToggleFullscreen = { isFullscreen = false }
             )
         }
     } else {
@@ -359,7 +370,7 @@ fun PlayerScreen(
                         IconButton(
                             onClick = onBack,
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .testTag("player_back_button")
                         ) {
                             Icon(
@@ -399,7 +410,7 @@ fun PlayerScreen(
                             IconButton(
                                 onClick = onEnterPip,
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(48.dp)
                                     .testTag("player_pip_button")
                             ) {
                                 Icon(
@@ -414,7 +425,7 @@ fun PlayerScreen(
                             IconButton(
                                 onClick = { viewModel.toggleAudioOnly() },
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(48.dp)
                                     .testTag("player_audio_only_toggle")
                             ) {
                                 Icon(
@@ -432,7 +443,7 @@ fun PlayerScreen(
                         IconButton(
                             onClick = { showDownloadSheet = true },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .testTag("player_download_button")
                         ) {
                             val isDownloaded = state.downloadEntry?.status == DownloadStatus.COMPLETED.name
@@ -446,7 +457,7 @@ fun PlayerScreen(
                         IconButton(
                             onClick = { viewModel.toggleQueued() },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .testTag("player_queue_toggle")
                         ) {
                             Icon(
@@ -459,7 +470,7 @@ fun PlayerScreen(
                         IconButton(
                             onClick = { showSettingsSheet = true },
                             modifier = Modifier
-                                .size(38.dp)
+                                .size(48.dp)
                                 .testTag("player_settings_button")
                         ) {
                             Icon(
@@ -474,170 +485,145 @@ fun PlayerScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .imePadding()
         ) {
-            // 16:9 Cinema Viewport with FluxTube 2:1:2 Gesture Arena & Compose HUD
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .then(pipBoundsModifier)
-                    .background(Color.Black),
-                contentAlignment = Alignment.Center
-            ) {
-                PlayerViewportContent(
-                    state = state,
-                    viewModel = viewModel,
-                    activity = activity,
-                    isFullscreen = false,
-                    iframeReloadNonce = iframeReloadNonce,
-                    onToggleFullscreen = { isFullscreen = true },
-                    onOpenSpeedPicker = { showSpeedSheet = true },
-                    onOpenQualityPicker = { showQualitySheet = true },
-                    onOpenFitModePicker = { showFitModeSheet = true },
-                    onOpenCaptionsPicker = { showCaptionsSheet = true },
-                    onOpenSleepTimer = { showSleepTimerSheet = true }
-                )
-            }
+            val isTwoPane = maxWidth >= 600.dp || maxWidth > maxHeight
+            val videoHeightCap = if (isTwoPane) 360.dp else 460.dp
 
-            // Toast Banner for Follow / Download actions
-            AnimatedVisibility(visible = state.community.toastMessage != null) {
-                state.community.toastMessage?.let { msg ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primaryContainer
+            val viewportAndDeck: @Composable () -> Unit = {
+                // 16:9 Cinema Viewport with FluxTube 2:1:2 Gesture Arena & Compose HUD
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = videoHeightCap)
+                        .aspectRatio(16f / 9f)
+                        .then(pipBoundsModifier)
+                        .background(Color.Black),
+                    contentAlignment = Alignment.Center
+                ) {
+                    PlayerViewportContent(
+                        state = state,
+                        viewModel = viewModel,
+                        activity = activity,
+                        isFullscreen = false,
+                        iframeReloadNonce = iframeReloadNonce,
+                        onToggleFullscreen = { isFullscreen = true }
+                    )
+                }
+
+                // Toast Banner for Follow / Download / Plan actions
+                AnimatedVisibility(visible = state.community.toastMessage != null) {
+                    state.community.toastMessage?.let { msg ->
+                        DismissibleStatusBanner(
+                            message = msg,
+                            onDismiss = { viewModel.dismissToast() },
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Revamped Now-Playing Deck: Scrubber + Lecture Title Header + Quick Study Actions
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (!state.isLiveStream &&
+                            (state.engineMode is EngineMode.Media3Ready || state.engineMode is EngineMode.IFrameFallback)
+                        ) {
+                            ChapterMarkedSeekBar(
+                                progressFlow = viewModel.progressState,
+                                chapters = state.chapters,
+                                sponsorSegments = state.sponsorSegments,
+                                sponsorBlockEnabled = state.sponsorBlockEnabled,
+                                onSeekToSeconds = { sec -> viewModel.requestSeekToSeconds(sec) }
+                            )
+                        }
+
+                        // Lecture Title + Creator + Mark Completed Button
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = msg,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { viewModel.dismissToast() },
-                                modifier = Modifier.size(22.dp)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Revamped Now-Playing Deck: Scrubber + Lecture Title Header + Quick Study Actions
-            Surface(color = MaterialTheme.colorScheme.surface) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (!state.isLiveStream &&
-                        (state.engineMode is EngineMode.Media3Ready || state.engineMode is EngineMode.IFrameFallback)
-                    ) {
-                        ChapterMarkedSeekBar(
-                            progressFlow = viewModel.progressState,
-                            chapters = state.chapters,
-                            sponsorSegments = state.sponsorSegments,
-                            sponsorBlockEnabled = state.sponsorBlockEnabled,
-                            onSeekToSeconds = { sec -> viewModel.requestSeekToSeconds(sec) }
-                        )
-                    }
-
-                    // Lecture Title + Creator + Mark Completed Button
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = state.videoTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val channelMeta = buildString {
-                                if (state.channelName.isNotBlank()) append(state.channelName)
-                                if (state.topicTag.isNotBlank()) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append(state.topicTag)
-                                }
-                            }
-                            if (channelMeta.isNotBlank()) {
                                 Text(
-                                    text = channelMeta,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    text = state.videoTitle,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                val channelMeta = buildString {
+                                    if (state.channelName.isNotBlank()) append(state.channelName)
+                                    if (state.topicTag.isNotBlank()) {
+                                        if (isNotEmpty()) append(" · ")
+                                        append(state.topicTag)
+                                    }
+                                }
+                                if (channelMeta.isNotBlank()) {
+                                    Text(
+                                        text = channelMeta,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Button(
+                                onClick = { viewModel.toggleCompleted() },
+                                modifier = Modifier.testTag("mark_video_completed_button"),
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (state.isCompleted) {
+                                        MaterialTheme.colorScheme.tertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                    contentColor = if (state.isCompleted) {
+                                        MaterialTheme.colorScheme.onTertiary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    }
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isCompleted) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (state.isCompleted) "Done" else "Complete",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                             }
                         }
 
-                        Button(
-                            onClick = { viewModel.toggleCompleted() },
-                            modifier = Modifier.testTag("mark_video_completed_button"),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (state.isCompleted) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                },
-                                contentColor = if (state.isCompleted) {
-                                    MaterialTheme.colorScheme.onTertiary
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                }
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (state.isCompleted) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = if (state.isCompleted) "Done" else "Complete",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-
-                    // Secondary Audio & Focus Pills (video HUD owns Speed, Quality, Fit, and CC)
-                    if (state.engineMode is EngineMode.Media3Ready) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (state.isAudioOnly) {
+                        // Audio-Only / Fallback Quick Controls (Video HUD owns Speed, Quality, Fit, CC, and Sleep)
+                        if (state.engineMode is EngineMode.Media3Ready && state.isAudioOnly) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 listOf(1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
                                     StudioPill(
                                         label = if (speed == 1.0f) "1x" else "${speed}x",
@@ -660,233 +646,293 @@ fun PlayerScreen(
                                     modifier = Modifier.testTag("player_sleep_timer_pill")
                                 )
                             }
-                            StudioPill(
-                                label = "Skip Silence",
-                                selected = state.skipSilenceEnabled,
-                                leadingIcon = Icons.Filled.Speed,
-                                onClick = { viewModel.toggleSkipSilence() },
-                                modifier = Modifier.testTag("player_skip_silence_pill")
-                            )
-                            StudioPill(
-                                label = "Boost +8dB",
-                                selected = state.volumeBoostEnabled,
-                                leadingIcon = Icons.Filled.GraphicEq,
-                                onClick = { viewModel.toggleVolumeBoost() },
-                                modifier = Modifier.testTag("player_volume_boost_pill")
-                            )
+                        } else if (state.engineMode is EngineMode.IFrameFallback) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                listOf(1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+                                    StudioPill(
+                                        label = if (speed == 1.0f) "1x" else "${speed}x",
+                                        selected = state.playbackSpeed == speed,
+                                        onClick = { viewModel.setPlaybackSpeed(speed) },
+                                        modifier = Modifier.testTag("speed_chip_$speed")
+                                    )
+                                }
+                            }
                         }
-                    } else if (state.engineMode is EngineMode.IFrameFallback) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            listOf(1.0f, 1.25f, 1.5f, 2.0f).forEach { speed ->
+
+                        // Recovery strip when in Embedded Web Fallback mode
+                        val iframeFallback = state.engineMode as? EngineMode.IFrameFallback
+                        if (iframeFallback != null) {
+                            val fallbackReason = iframeFallback.reason?.takeIf { it.isNotBlank() }
+                            if (fallbackReason != null) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("player_fallback_reason_banner"),
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Embedded Web active: $fallbackReason",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 StudioPill(
-                                    label = if (speed == 1.0f) "1x" else "${speed}x",
-                                    selected = state.playbackSpeed == speed,
-                                    onClick = { viewModel.setPlaybackSpeed(speed) },
-                                    modifier = Modifier.testTag("speed_chip_$speed")
+                                    label = "Retry Direct",
+                                    selected = false,
+                                    leadingIcon = Icons.Filled.Refresh,
+                                    onClick = { viewModel.reloadStream() },
+                                    modifier = Modifier.testTag("player_retry_stream_button")
+                                )
+                                StudioPill(
+                                    label = "Switch Server",
+                                    selected = false,
+                                    leadingIcon = Icons.Filled.Tune,
+                                    onClick = { showSettingsSheet = true }
+                                )
+                                StudioPill(
+                                    label = "Optional Sign-In",
+                                    selected = false,
+                                    leadingIcon = Icons.AutoMirrored.Filled.Login,
+                                    onClick = { showYouTubeSignInDialog = true },
+                                    modifier = Modifier.testTag("player_youtube_signin_button")
+                                )
+                                StudioPill(
+                                    label = "Open External",
+                                    selected = false,
+                                    leadingIcon = Icons.AutoMirrored.Filled.OpenInNew,
+                                    onClick = {
+                                        val watchUri = Uri.parse("https://www.youtube.com/watch?v=${state.videoId}")
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, watchUri)) }
+                                    },
+                                    modifier = Modifier.testTag("player_open_external_button")
                                 )
                             }
                         }
                     }
+                }
+            }
 
-                    // Recovery strip when in Embedded Web Fallback mode
-                    if (state.engineMode is EngineMode.IFrameFallback) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+            val workspaceTabsBar: @Composable () -> Unit = {
+                val visibleTabs = remember(state.showCommentsInPlayer) {
+                    PlayerWorkspaceTab.entries.filter {
+                        it != PlayerWorkspaceTab.COMMENTS || state.showCommentsInPlayer
+                    }
+                }
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        visibleTabs.forEach { tab ->
+                            val badgeLabel = when (tab) {
+                                PlayerWorkspaceTab.NOTEBOOK ->
+                                    if (state.notes.isNotEmpty()) "Notes (${state.notes.size})" else "Notes"
+                                PlayerWorkspaceTab.TRANSCRIPT ->
+                                    if (state.transcript.cues.isNotEmpty()) "Transcript (${state.transcript.cues.size})" else "Transcript"
+                                PlayerWorkspaceTab.COMMENTS -> {
+                                    val count = state.community.commentsTotalCount
+                                    if (count > 0L) "Comments (${YouTubeExtractorService.formatCompactCount(count)})" else "Comments"
+                                }
+                                PlayerWorkspaceTab.UP_NEXT -> {
+                                    val total = state.queuedVideos.count { it.videoId != state.videoId } + state.relatedVideos.size
+                                    if (total > 0) "Up Next ($total)" else "Up Next"
+                                }
+                                PlayerWorkspaceTab.OVERVIEW -> "Overview"
+                            }
                             StudioPill(
-                                label = "Retry Direct",
-                                selected = false,
-                                leadingIcon = Icons.Filled.Refresh,
-                                onClick = { viewModel.reloadStream() },
-                                modifier = Modifier.testTag("player_retry_stream_button")
+                                label = badgeLabel,
+                                selected = activeTab == tab,
+                                leadingIcon = tab.icon,
+                                onClick = { activeTab = tab },
+                                modifier = Modifier.testTag("player_tab_${tab.name}")
                             )
-                            StudioPill(
-                                label = "Switch Server",
-                                selected = false,
-                                leadingIcon = Icons.Filled.Tune,
-                                onClick = { showSettingsSheet = true }
-                            )
-                            StudioPill(
-                                label = "Optional Sign-In",
-                                selected = false,
-                                leadingIcon = Icons.AutoMirrored.Filled.Login,
-                                onClick = { showYouTubeSignInDialog = true },
-                                modifier = Modifier.testTag("player_youtube_signin_button")
-                            )
-                            StudioPill(
-                                label = "Open External",
-                                selected = false,
-                                leadingIcon = Icons.AutoMirrored.Filled.OpenInNew,
-                                onClick = {
-                                    val watchUri = Uri.parse("https://www.youtube.com/watch?v=${state.videoId}")
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, watchUri)) }
+                        }
+                    }
+                }
+            }
+
+            val workspaceBody: @Composable (Modifier) -> Unit = { boxMod ->
+                Box(modifier = boxMod.fillMaxWidth()) {
+                    when (activeTab) {
+                        PlayerWorkspaceTab.NOTEBOOK -> {
+                            LectureNotebookPane(
+                                state = state,
+                                progressFlow = viewModel.progressState,
+                                draftNoteText = draftNoteText,
+                                onDraftChange = { draftNoteText = it },
+                                capturedTimestampSeconds = capturedTimestampSeconds,
+                                onCaptureTimestamp = { sec -> capturedTimestampSeconds = sec },
+                                onSaveNote = {
+                                    val liveSec = viewModel.progressState.value.positionMs / 1000L
+                                    val ts = if (capturedTimestampSeconds > 0L) capturedTimestampSeconds else liveSec
+                                    viewModel.addTimestampedNote(draftNoteText, ts)
+                                    draftNoteText = ""
+                                    capturedTimestampSeconds = liveSec
                                 },
-                                modifier = Modifier.testTag("player_open_external_button")
+                                onJumpToTimestamp = { sec -> viewModel.requestSeekToSeconds(sec) },
+                                onDeleteNote = { id -> viewModel.deleteNote(id) },
+                                onShareNotes = {
+                                    val md = buildString {
+                                        appendLine("# ${state.videoTitle}")
+                                        if (state.channelName.isNotBlank()) appendLine("Creator: ${state.channelName}")
+                                        appendLine("Link: https://youtu.be/${state.videoId}")
+                                        appendLine()
+                                        state.notes.forEach { n ->
+                                            appendLine("- **[${formatTimestampSeconds(n.timestampSeconds)}](https://youtu.be/${state.videoId}?t=${n.timestampSeconds})** — ${n.noteText}")
+                                        }
+                                    }
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Study Notes: ${state.videoTitle}")
+                                        putExtra(Intent.EXTRA_TEXT, md)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Export Lecture Notes"))
+                                    }
+                                }
+                            )
+                        }
+
+                        PlayerWorkspaceTab.TRANSCRIPT -> {
+                            LectureTranscriptPane(
+                                state = state,
+                                progressFlow = viewModel.progressState,
+                                onSearchQueryChange = viewModel::updateTranscriptSearchQuery,
+                                onSelectLanguage = { lang -> viewModel.selectSubtitleLanguage(lang) },
+                                onRetry = { viewModel.ensureTranscriptLoaded(forceReload = true) },
+                                onSeekToSeconds = { sec -> viewModel.requestSeekToSeconds(sec) }
+                            )
+                        }
+
+                        PlayerWorkspaceTab.OVERVIEW -> {
+                            LectureOverviewPane(
+                                state = state,
+                                progressFlow = viewModel.progressState,
+                                onSeekToSeconds = { sec -> viewModel.requestSeekToSeconds(sec) },
+                                onToggleFollow = { viewModel.toggleFollowChannel() },
+                                onOpenChannel = {
+                                    if (state.channelUrl.isNotBlank() || state.channelName.isNotBlank()) {
+                                        val url = state.channelUrl.ifBlank {
+                                            "https://www.youtube.com/@${state.channelName.replace(" ", "")}"
+                                        }
+                                        onOpenChannel(url, state.channelName, state.channelAvatarUrl, state.topicTag)
+                                    }
+                                },
+                                onAddToPlan = { viewModel.addCurrentLectureToPlan() },
+                                onShareLecture = {
+                                    val curSec = (viewModel.progressState.value.positionMs / 1000L).coerceAtLeast(0L)
+                                    val url = if (curSec > 10L) {
+                                        "https://youtu.be/${state.videoId}?t=${curSec}"
+                                    } else {
+                                        "https://youtu.be/${state.videoId}"
+                                    }
+                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "${state.videoTitle}\n$url")
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(share, "Share Lecture"))
+                                    }
+                                }
+                            )
+                        }
+
+                        PlayerWorkspaceTab.COMMENTS -> {
+                            LectureCommentsPane(
+                                state = state,
+                                onRetry = { viewModel.loadInitialComments() },
+                                onLoadMore = { viewModel.loadMoreComments() },
+                                onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
+                                onSeekToTimestamp = { sec -> viewModel.requestSeekToSeconds(sec) },
+                                onOpenAuthorChannel = { comment ->
+                                    if (comment.authorChannelUrl.isNotBlank()) {
+                                        onOpenChannel(
+                                            comment.authorChannelUrl,
+                                            comment.authorName,
+                                            comment.authorAvatarUrl,
+                                            state.topicTag
+                                        )
+                                    }
+                                }
+                            )
+                        }
+
+                        PlayerWorkspaceTab.UP_NEXT -> {
+                            LectureUpNextPane(
+                                state = state,
+                                onOpenVideo = onOpenNextVideo,
+                                onOpenRelated = { rel ->
+                                    viewModel.prepareAndPlayRelated(rel, onOpenNextVideo)
+                                },
+                                onToggleRelatedQueue = { rel -> viewModel.toggleRelatedVideoQueue(rel) }
                             )
                         }
                     }
                 }
             }
 
-            // Workspace Tabs: Notes | Overview | Comments | Up Next
-            val visibleTabs = remember(state.showCommentsInPlayer) {
-                PlayerWorkspaceTab.entries.filter {
-                    it != PlayerWorkspaceTab.COMMENTS || state.showCommentsInPlayer
-                }
-            }
-            Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    visibleTabs.forEach { tab ->
-                        val badgeLabel = when (tab) {
-                            PlayerWorkspaceTab.NOTEBOOK ->
-                                if (state.notes.isNotEmpty()) "Notes (${state.notes.size})" else "Notes"
-                            PlayerWorkspaceTab.COMMENTS -> {
-                                val count = state.community.commentsTotalCount
-                                if (count > 0L) "Comments (${YouTubeExtractorService.formatCompactCount(count)})" else "Comments"
-                            }
-                            PlayerWorkspaceTab.UP_NEXT -> {
-                                val total = state.queuedVideos.count { it.videoId != state.videoId } + state.relatedVideos.size
-                                if (total > 0) "Up Next ($total)" else "Up Next"
-                            }
-                            PlayerWorkspaceTab.OVERVIEW -> "Overview"
-                        }
-                        StudioPill(
-                            label = badgeLabel,
-                            selected = activeTab == tab,
-                            leadingIcon = tab.icon,
-                            onClick = { activeTab = tab },
-                            modifier = Modifier.testTag("player_tab_${tab.name}")
-                        )
+            if (isTwoPane) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.52f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        viewportAndDeck()
+                    }
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    Column(
+                        modifier = Modifier
+                            .weight(0.48f)
+                            .fillMaxHeight()
+                    ) {
+                        workspaceTabsBar()
+                        workspaceBody(Modifier.weight(1f))
                     }
                 }
-            }
-
-            // Workspace Content Pane
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                when (activeTab) {
-                    PlayerWorkspaceTab.NOTEBOOK -> {
-                        LectureNotebookPane(
-                            state = state,
-                            progressFlow = viewModel.progressState,
-                            draftNoteText = draftNoteText,
-                            onDraftChange = { draftNoteText = it },
-                            capturedTimestampSeconds = capturedTimestampSeconds,
-                            onCaptureTimestamp = { sec -> capturedTimestampSeconds = sec },
-                            onSaveNote = {
-                                val liveSec = viewModel.progressState.value.positionMs / 1000L
-                                val ts = if (capturedTimestampSeconds > 0L) capturedTimestampSeconds else liveSec
-                                viewModel.addTimestampedNote(draftNoteText, ts)
-                                draftNoteText = ""
-                                capturedTimestampSeconds = liveSec
-                            },
-                            onJumpToTimestamp = { sec -> viewModel.requestSeekToSeconds(sec) },
-                            onDeleteNote = { id -> viewModel.deleteNote(id) },
-                            onShareNotes = {
-                                val md = buildString {
-                                    appendLine("# ${state.videoTitle}")
-                                    if (state.channelName.isNotBlank()) appendLine("Creator: ${state.channelName}")
-                                    appendLine("Link: https://youtu.be/${state.videoId}")
-                                    appendLine()
-                                    state.notes.forEach { n ->
-                                        appendLine("- **[${formatTimestampSeconds(n.timestampSeconds)}](https://youtu.be/${state.videoId}?t=${n.timestampSeconds})** — ${n.noteText}")
-                                    }
-                                }
-                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Study Notes: ${state.videoTitle}")
-                                    putExtra(Intent.EXTRA_TEXT, md)
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(sendIntent, "Export Lecture Notes"))
-                                }
-                            }
-                        )
-                    }
-
-                    PlayerWorkspaceTab.OVERVIEW -> {
-                        LectureOverviewPane(
-                            state = state,
-                            progressFlow = viewModel.progressState,
-                            onSeekToSeconds = { sec -> viewModel.requestSeekToSeconds(sec) },
-                            onToggleFollow = { viewModel.toggleFollowChannel() },
-                            onOpenChannel = {
-                                if (state.channelUrl.isNotBlank() || state.channelName.isNotBlank()) {
-                                    val url = state.channelUrl.ifBlank {
-                                        "https://www.youtube.com/@${state.channelName.replace(" ", "")}"
-                                    }
-                                    onOpenChannel(url, state.channelName, state.channelAvatarUrl, state.topicTag)
-                                }
-                            },
-                            onOpenDownloadSheet = { showDownloadSheet = true },
-                            onShareLecture = {
-                                val curSec = (viewModel.progressState.value.positionMs / 1000L).coerceAtLeast(0L)
-                                val url = if (curSec > 10L) {
-                                    "https://youtu.be/${state.videoId}?t=${curSec}"
-                                } else {
-                                    "https://youtu.be/${state.videoId}"
-                                }
-                                val share = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "${state.videoTitle}\n$url")
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(share, "Share Lecture"))
-                                }
-                            }
-                        )
-                    }
-
-                    PlayerWorkspaceTab.COMMENTS -> {
-                        LectureCommentsPane(
-                            state = state,
-                            onRetry = { viewModel.loadInitialComments() },
-                            onLoadMore = { viewModel.loadMoreComments() },
-                            onOpenReplies = { comment -> viewModel.openCommentReplies(comment) },
-                            onSeekToTimestamp = { sec -> viewModel.requestSeekToSeconds(sec) },
-                            onOpenAuthorChannel = { comment ->
-                                if (comment.authorChannelUrl.isNotBlank()) {
-                                    onOpenChannel(
-                                        comment.authorChannelUrl,
-                                        comment.authorName,
-                                        comment.authorAvatarUrl,
-                                        state.topicTag
-                                    )
-                                }
-                            }
-                        )
-                    }
-
-                    PlayerWorkspaceTab.UP_NEXT -> {
-                        LectureUpNextPane(
-                            state = state,
-                            onOpenVideo = onOpenNextVideo,
-                            onOpenRelated = { rel ->
-                                viewModel.prepareAndPlayRelated(rel, onOpenNextVideo)
-                            },
-                            onToggleRelatedQueue = { rel -> viewModel.toggleRelatedVideoQueue(rel) }
-                        )
-                    }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    viewportAndDeck()
+                    workspaceTabsBar()
+                    workspaceBody(Modifier.weight(1f))
                 }
             }
         }
@@ -967,43 +1013,6 @@ fun PlayerScreen(
     }
     }
 
-    if (showQualitySheet) {
-        VideoQualityPickerSheet(
-            videoTitle = state.videoTitle,
-            selectedQualityLabel = state.selectedQualityLabel,
-            qualityOptions = state.qualityOptions,
-            isAudioOnly = state.isAudioOnly,
-            onSelectQuality = { viewModel.selectQuality(it) },
-            onDismiss = { showQualitySheet = false }
-        )
-    }
-
-    if (showSpeedSheet) {
-        PlaybackSpeedPickerSheet(
-            currentSpeed = state.playbackSpeed,
-            onSelectSpeed = { viewModel.setPlaybackSpeed(it) },
-            onDismiss = { showSpeedSheet = false }
-        )
-    }
-
-    if (showFitModeSheet) {
-        VideoFitModePickerSheet(
-            currentFitMode = state.videoFitMode,
-            onSelectFitMode = { viewModel.setVideoFitMode(it) },
-            onDismiss = { showFitModeSheet = false }
-        )
-    }
-
-    if (showCaptionsSheet) {
-        SubtitleTrackPickerSheet(
-            subtitleTracks = state.subtitleTracks,
-            selectedSubtitleLanguage = state.selectedSubtitleLanguage,
-            captionsEnabled = state.captionsEnabled,
-            onSelectSubtitleLanguage = { viewModel.selectSubtitleLanguage(it) },
-            onDismiss = { showCaptionsSheet = false }
-        )
-    }
-
     if (showSettingsSheet) {
         PlaybackSettingsSheet(
             activeBackendLabel = state.activeBackendLabel,
@@ -1016,25 +1025,21 @@ fun PlayerScreen(
             selectedSubtitleLanguage = state.selectedSubtitleLanguage,
             captionsEnabled = state.captionsEnabled,
             playbackSpeed = state.playbackSpeed,
-            videoFitMode = state.videoFitMode,
             isAudioOnly = state.isAudioOnly,
             isLooping = state.isLooping,
             skipSilenceEnabled = state.skipSilenceEnabled,
             volumeBoostEnabled = state.volumeBoostEnabled,
             sponsorBlockEnabled = state.sponsorBlockEnabled,
-            doubleTapSkipSeconds = state.doubleTapSkipSeconds,
             onSelectQuality = { viewModel.selectQuality(it) },
             onSelectAudioTrack = { viewModel.selectAudioTrack(it) },
             onSelectSubtitleLanguage = { viewModel.selectSubtitleLanguage(it) },
             onSelectSpeed = { viewModel.setPlaybackSpeed(it) },
             onSelectBackend = { viewModel.switchBackend(it) },
-            onSelectFitMode = { viewModel.setVideoFitMode(it) },
             onToggleAudioOnly = { viewModel.toggleAudioOnly() },
             onToggleLooping = { viewModel.toggleLooping() },
             onToggleSkipSilence = { viewModel.toggleSkipSilence() },
             onToggleVolumeBoost = { viewModel.toggleVolumeBoost() },
             onToggleSponsorBlock = { viewModel.setSponsorBlockEnabled(it) },
-            onSelectSkipSeconds = { viewModel.setDoubleTapSkipSeconds(it) },
             onDismiss = { showSettingsSheet = false }
         )
     }
@@ -1082,12 +1087,7 @@ private fun PlayerViewportContent(
     activity: ComponentActivity?,
     isFullscreen: Boolean,
     iframeReloadNonce: Long,
-    onToggleFullscreen: () -> Unit,
-    onOpenSpeedPicker: () -> Unit,
-    onOpenQualityPicker: () -> Unit,
-    onOpenFitModePicker: () -> Unit,
-    onOpenCaptionsPicker: () -> Unit,
-    onOpenSleepTimer: () -> Unit
+    onToggleFullscreen: () -> Unit
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         when (val engine = state.engineMode) {
@@ -1133,13 +1133,14 @@ private fun PlayerViewportContent(
                         effectiveSpeed = state.effectiveSpeed,
                         playbackSpeed = state.playbackSpeed,
                         selectedQualityLabel = state.selectedQualityLabel,
-                        hasQualityOptions = state.qualityOptions.isNotEmpty(),
+                        qualityOptions = state.qualityOptions,
                         videoFitMode = state.videoFitMode,
                         captionsEnabled = state.captionsEnabled,
-                        hasSubtitleTracks = state.subtitleTracks.isNotEmpty(),
-                        hasMultipleSubtitles = state.subtitleTracks.size > 1,
+                        subtitleTracks = state.subtitleTracks,
                         selectedSubtitleLanguage = state.selectedSubtitleLanguage,
                         isSleepTimerActive = state.isSleepTimerActive,
+                        sleepTimerRemainingSeconds = state.sleepTimerRemainingSeconds,
+                        sleepTimerEndOfVideo = state.sleepTimerEndOfVideo,
                         skipSeconds = state.doubleTapSkipSeconds,
                         progressFlow = viewModel.progressState,
                         captionLinesFlow = viewModel.captionLines,
@@ -1148,21 +1149,28 @@ private fun PlayerViewportContent(
                         onSeekToSeconds = { sec -> viewModel.requestSeekToSeconds(sec) },
                         onToggleFullscreen = onToggleFullscreen,
                         onHold2xChanged = { holding -> viewModel.setTemporarySpeedHold(holding) },
-                        onOpenSpeedPicker = onOpenSpeedPicker,
-                        onOpenQualityPicker = onOpenQualityPicker,
-                        onOpenFitModePicker = onOpenFitModePicker,
+                        onSelectSpeed = { viewModel.setPlaybackSpeed(it) },
+                        onSelectQuality = { viewModel.selectQuality(it) },
+                        onSelectFitMode = { viewModel.setVideoFitMode(it) },
                         onToggleCaptions = { viewModel.toggleCaptions() },
-                        onOpenCaptionsPicker = onOpenCaptionsPicker,
-                        onOpenSleepTimer = onOpenSleepTimer
+                        onSelectSubtitleLanguage = { viewModel.selectSubtitleLanguage(it) },
+                        onSelectSleepMinutes = { viewModel.setSleepTimerMinutes(it) },
+                        onSelectSleepEndOfVideo = { viewModel.setSleepTimerEndOfVideo() },
+                        onCancelSleepTimer = { viewModel.cancelSleepTimer() }
                     )
                 }
             }
             is EngineMode.IFrameFallback -> {
+                val resumeSeekSeconds = remember(engine.videoId, iframeReloadNonce, isFullscreen) {
+                    (viewModel.progressState.value.positionMs / 1000L)
+                        .coerceAtLeast(state.initialSeekSeconds)
+                        .toFloat()
+                }
                 key(engine.videoId, iframeReloadNonce) {
                     YouTubeIFrameFallbackPlayer(
                         videoId = engine.videoId,
                         playbackSpeed = state.playbackSpeed,
-                        initialSeekSeconds = state.initialSeekSeconds.toFloat(),
+                        initialSeekSeconds = resumeSeekSeconds,
                         pendingSeekMs = state.pendingExternalSeekMs,
                         pendingPlayCommand = state.pendingExternalPlayCommand,
                         seekRequestNonce = state.seekRequestNonce,
@@ -1206,16 +1214,6 @@ private fun LectureNotebookPane(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (state.chapters.isNotEmpty()) {
-            IsolatedChaptersSection(
-                chapters = state.chapters,
-                progressFlow = progressFlow,
-                onSelectChapter = onJumpToTimestamp,
-                maxHeightDp = 172.dp,
-                initiallyExpanded = false
-            )
-        }
-
         Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surface,
@@ -1241,13 +1239,13 @@ private fun LectureNotebookPane(
                     if (state.notes.isNotEmpty()) {
                         IconButton(
                             onClick = onShareNotes,
-                            modifier = Modifier.size(30.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Share,
                                 contentDescription = "Export notes as Markdown",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1324,7 +1322,7 @@ private fun LectureOverviewPane(
     onSeekToSeconds: (Long) -> Unit,
     onToggleFollow: () -> Unit,
     onOpenChannel: () -> Unit,
-    onOpenDownloadSheet: () -> Unit,
+    onAddToPlan: () -> Unit,
     onShareLecture: () -> Unit
 ) {
     LazyColumn(
@@ -1332,7 +1330,7 @@ private fun LectureOverviewPane(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Title & Engagement KPIs (Views, Upload Date, Likes, ReturnYouTubeDislike)
+        // Engagement KPIs & Quick Study Actions (Title & Download live in the Now-Playing Deck/Top Bar)
         item {
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -1345,12 +1343,6 @@ private fun LectureOverviewPane(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = state.videoTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-
                     val metaParts = buildList {
                         if (state.viewCount >= 0L) add(YouTubeExtractorService.formatCompactCount(state.viewCount, "views"))
                         if (state.uploadDateText.isNotBlank()) add(state.uploadDateText)
@@ -1364,7 +1356,7 @@ private fun LectureOverviewPane(
                         )
                     }
 
-                    // FluxTube Action Pills: Likes | RYD Dislikes | Download | Share
+                    // Engagement & Study Actions: Likes | RYD Dislikes | Add to Plan | Share
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1387,12 +1379,12 @@ private fun LectureOverviewPane(
                                 onClick = {}
                             )
                         }
-                        val dlDone = state.downloadEntry?.status == DownloadStatus.COMPLETED.name
                         StudioPill(
-                            label = if (dlDone) "Downloaded" else "Download",
-                            selected = dlDone,
-                            leadingIcon = if (dlDone) Icons.Filled.DownloadDone else Icons.Filled.Download,
-                            onClick = onOpenDownloadSheet
+                            label = "Add to Plan",
+                            selected = false,
+                            leadingIcon = Icons.Outlined.CalendarToday,
+                            onClick = onAddToPlan,
+                            modifier = Modifier.testTag("player_add_to_plan_pill")
                         )
                         StudioPill(
                             label = "Share",
@@ -1914,7 +1906,7 @@ private fun CompactUpNextVideoCard(
                             .align(Alignment.BottomEnd)
                             .padding(5.dp),
                         shape = MaterialTheme.shapes.extraSmall,
-                        color = Color(0xCC101114)
+                        color = MediaHudBackdrop
                     ) {
                         Text(
                             text = formatDurationSeconds(video.durationSeconds),
@@ -1950,7 +1942,7 @@ private fun CompactUpNextVideoCard(
 
             IconButton(
                 onClick = onToggleQueue,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = if (video.isQueued) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
@@ -2126,7 +2118,7 @@ private fun TimestampedNoteRow(
             }
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.DeleteOutline,
@@ -2283,4 +2275,352 @@ private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (
     is ComponentActivity -> this
     is ContextWrapper -> baseContext.findComponentActivity()
     else -> null
+}
+
+@Composable
+private fun LectureTranscriptPane(
+    state: PlayerUiState,
+    progressFlow: StateFlow<PlaybackProgressState>,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectLanguage: (String) -> Unit,
+    onRetry: () -> Unit,
+    onSeekToSeconds: (Long) -> Unit
+) {
+    val progress by progressFlow.collectAsStateWithLifecycle()
+    val currentSec = (progress.positionMs / 1000L).coerceAtLeast(0L)
+    val transcript = state.transcript
+    val query = transcript.searchQuery.trim()
+    var autoScrollEnabled by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+
+    val filteredCues = remember(transcript.cues, query) {
+        if (query.isBlank()) {
+            transcript.cues
+        } else {
+            transcript.cues.filter { it.text.contains(query, ignoreCase = true) }
+        }
+    }
+
+    val activeCueIndex = remember(transcript.cues, currentSec) {
+        val exact = transcript.cues.firstOrNull {
+            currentSec in it.startSeconds..it.endSeconds
+        }
+        val fallback = exact ?: transcript.cues.lastOrNull {
+            currentSec >= it.startSeconds && (currentSec - it.endSeconds) <= 6L
+        }
+        fallback?.index ?: -1
+    }
+
+    LaunchedEffect(activeCueIndex, autoScrollEnabled, query) {
+        if (autoScrollEnabled && query.isBlank() && activeCueIndex >= 0) {
+            val itemPos = filteredCues.indexOfFirst { it.index == activeCueIndex }
+            if (itemPos >= 0) {
+                runCatching {
+                    listState.animateScrollToItem((itemPos - 1).coerceAtLeast(0))
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        // Keyword Search Input Bar
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .padding(start = 14.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (transcript.searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search inside transcript (e.g. key terms, formulas)...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = transcript.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("transcript_search_input")
+                    )
+                }
+                if (transcript.searchQuery.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onSearchQueryChange("") },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Clear transcript search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Controls Strip: Sync toggle, match count, subtitle language switcher
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioPill(
+                label = if (autoScrollEnabled) "Auto-scroll On" else "Auto-scroll Off",
+                selected = autoScrollEnabled,
+                leadingIcon = Icons.Filled.MyLocation,
+                onClick = { autoScrollEnabled = !autoScrollEnabled },
+                modifier = Modifier.testTag("transcript_autoscroll_pill")
+            )
+            if (query.isNotBlank() && transcript.cues.isNotEmpty()) {
+                StudioPill(
+                    label = "${filteredCues.size} match${if (filteredCues.size == 1) "" else "es"}",
+                    selected = true,
+                    onClick = {}
+                )
+            }
+            if (state.subtitleTracks.size > 1) {
+                state.subtitleTracks.take(6).forEach { track ->
+                    val isActiveTrack = transcript.activeTrackLanguage.equals(
+                        track.languageCode,
+                        ignoreCase = true
+                    )
+                    StudioPill(
+                        label = track.label,
+                        selected = isActiveTrack,
+                        onClick = { onSelectLanguage(track.languageCode) }
+                    )
+                }
+            } else if (transcript.activeTrackLabel.isNotBlank()) {
+                StudioPill(
+                    label = transcript.activeTrackLabel,
+                    selected = false,
+                    onClick = {}
+                )
+            }
+        }
+
+        when {
+            transcript.isLoading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(strokeWidth = 2.5.dp)
+                        Text(
+                            text = "Loading clickable transcript...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            transcript.errorMessage != null && transcript.cues.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        EmptyStateCard(
+                            icon = Icons.Filled.ClosedCaption,
+                            title = "Transcript Unavailable",
+                            subtitle = transcript.errorMessage
+                        )
+                        if (state.subtitleTracks.isNotEmpty()) {
+                            TextButton(onClick = onRetry) {
+                                Text("Retry loading transcript")
+                            }
+                        }
+                    }
+                }
+            }
+
+            filteredCues.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyStateCard(
+                        icon = Icons.Outlined.SearchOff,
+                        title = "No matching lines",
+                        subtitle = "No spoken dialogue matched \"$query\"."
+                    )
+                }
+            }
+
+            else -> {
+                val highlightBg = MaterialTheme.colorScheme.primaryContainer
+                val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp)
+                ) {
+                    items(filteredCues, key = { it.index }) { cue ->
+                        TranscriptCueRow(
+                            cue = cue,
+                            isActive = cue.index == activeCueIndex,
+                            searchQuery = query,
+                            highlightBg = highlightBg,
+                            highlightFg = highlightFg,
+                            onClick = { onSeekToSeconds(cue.startSeconds) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranscriptCueRow(
+    cue: TranscriptCue,
+    isActive: Boolean,
+    searchQuery: String,
+    highlightBg: Color,
+    highlightFg: Color,
+    onClick: () -> Unit
+) {
+    val annotatedText = remember(cue.text, searchQuery, highlightBg, highlightFg) {
+        if (searchQuery.isBlank()) {
+            buildAnnotatedString { append(cue.text) }
+        } else {
+            buildAnnotatedString {
+                var startIdx = 0
+                val lowerText = cue.text.lowercase()
+                val lowerQuery = searchQuery.lowercase()
+                while (startIdx < cue.text.length) {
+                    val matchIdx = lowerText.indexOf(lowerQuery, startIdx)
+                    if (matchIdx < 0) {
+                        append(cue.text.substring(startIdx))
+                        break
+                    }
+                    if (matchIdx > startIdx) {
+                        append(cue.text.substring(startIdx, matchIdx))
+                    }
+                    withStyle(
+                        SpanStyle(
+                            background = highlightBg,
+                            color = highlightFg,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    ) {
+                        append(cue.text.substring(matchIdx, matchIdx + searchQuery.length))
+                    }
+                    startIdx = matchIdx + searchQuery.length
+                }
+            }
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .testTag("transcript_cue_${cue.index}")
+            .clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.medium,
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            }
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            ) {
+                Text(
+                    text = formatTimestampSeconds(cue.startSeconds),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            Text(
+                text = annotatedText,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
 }

@@ -35,11 +35,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +56,8 @@ import com.example.ui.components.StudioPill
 import com.example.ui.components.StudioSectionLabel
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalBottomDockPadding
+import com.example.ui.theme.MediaHudBackdrop
 import com.example.viewmodel.ChannelsViewModel
 
 @Composable
@@ -65,11 +69,25 @@ fun ChannelsScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val bottomDockPadding = LocalBottomDockPadding.current.coerceAtLeast(24.dp)
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val channelCols = when {
+        screenWidthDp >= 840 -> 4
+        screenWidthDp >= 600 -> 3
+        else -> 2
+    }
+    val videoCols = if (screenWidthDp >= 600) 2 else 1
+    val channelRows = remember(state.filteredChannels, channelCols) {
+        state.filteredChannels.chunked(channelCols)
+    }
+    val videoRows = remember(state.recentVideos, videoCols) {
+        if (videoCols > 1) state.recentVideos.chunked(videoCols) else emptyList()
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 148.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(top = 6.dp, bottom = bottomDockPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Topic Filters + Find Channel + Sync Row
         item(key = "channels_filter_row", contentType = "filters") {
@@ -118,7 +136,7 @@ fun ChannelsScreen(
                 item(key = "sync_channels_chip") {
                     Surface(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .testTag("channels_sync_button")
                             .clickable(enabled = !state.isSyncing) { viewModel.refreshChannels() },
@@ -152,7 +170,7 @@ fun ChannelsScreen(
                     EmptyStateCard(
                         icon = Icons.Outlined.Subscriptions,
                         title = "No Followed Channels Yet",
-                        subtitle = "Tap Find Channels to discover coding educators and add their lectures to your study stream.",
+                        subtitle = "Tap Find Channels to discover educators and add their lectures to your study stream.",
                         actionLabel = "Search Channels",
                         onAction = onOpenSearch
                     )
@@ -183,8 +201,7 @@ fun ChannelsScreen(
                 }
             }
 
-            val rows = state.filteredChannels.chunked(2)
-            items(rows, key = { pair -> "creator_row_${pair.first().channelUrl}" }) { pair ->
+            items(channelRows, key = { pair -> "creator_row_${pair.first().channelUrl}" }) { pair ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -208,7 +225,7 @@ fun ChannelsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (pair.size == 1) {
+                    repeat(channelCols - pair.size) {
                         Spacer(modifier = Modifier.weight(1f))
                     }
                 }
@@ -239,7 +256,7 @@ fun ChannelsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
                 }
-            } else {
+            } else if (videoCols == 1) {
                 items(
                     items = state.recentVideos,
                     key = { "ch_vid_${it.videoId}" },
@@ -251,10 +268,35 @@ fun ChannelsScreen(
                             onOpenVideo(video.videoId, (video.lastWatchedPositionMs / 1000L).coerceAtLeast(0L))
                         },
                         onToggleQueue = { viewModel.toggleVideoQueued(video) },
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp)
-                            .animateItem()
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
+                }
+            } else {
+                items(
+                    items = videoRows,
+                    key = { pair -> "ch_vid_row_${pair.first().videoId}" },
+                    contentType = { "channel_video_row" }
+                ) { pair ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        pair.forEach { video ->
+                            CompactChannelVideoRow(
+                                video = video,
+                                onOpen = {
+                                    onOpenVideo(video.videoId, (video.lastWatchedPositionMs / 1000L).coerceAtLeast(0L))
+                                },
+                                onToggleQueue = { viewModel.toggleVideoQueued(video) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(videoCols - pair.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
                 }
             }
         }
@@ -281,7 +323,7 @@ private fun ChannelGridCard(
         },
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
         )
     ) {
         Column(
@@ -369,7 +411,7 @@ private fun CompactChannelVideoRow(
             .clickable(onClick = onOpen),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     ) {
         Row(
             modifier = Modifier
@@ -397,7 +439,7 @@ private fun CompactChannelVideoRow(
                             .align(Alignment.BottomEnd)
                             .padding(5.dp),
                         shape = MaterialTheme.shapes.extraSmall,
-                        color = Color(0xCC0D0E10)
+                        color = MediaHudBackdrop
                     ) {
                         Text(
                             text = formatDurationSeconds(video.durationSeconds),
@@ -439,7 +481,7 @@ private fun CompactChannelVideoRow(
 
             IconButton(
                 onClick = onToggleQueue,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = if (video.isQueued) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,

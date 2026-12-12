@@ -3,12 +3,14 @@ package com.example.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.extractor.SearchDurationFilter
 import com.example.data.extractor.SearchFilterType
+import com.example.data.extractor.SearchSortOrder
+import com.example.data.extractor.SearchUploadDateFilter
 import com.example.data.extractor.YouTubeDeepLinkTarget
 import com.example.data.extractor.YouTubeExtractorService
 import com.example.data.extractor.YouTubeSearchResult
 import com.example.data.local.entity.CachedVideoEntity
-import com.example.domain.CuratedChannel
 import com.example.domain.StudyRepository
 import com.example.domain.StudyTracksCatalog
 import com.example.domain.YouTubeRepository
@@ -18,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -25,10 +29,14 @@ import kotlinx.coroutines.launch
 data class SearchUiState(
     val query: String = "",
     val filterType: SearchFilterType = SearchFilterType.ALL,
+    val durationFilter: SearchDurationFilter = SearchDurationFilter.ANY,
+    val uploadDateFilter: SearchUploadDateFilter = SearchUploadDateFilter.ANY,
+    val sortOrder: SearchSortOrder = SearchSortOrder.RELEVANCE,
     val isSearching: Boolean = false,
     val hasSearched: Boolean = false,
     val suggestions: List<String> = emptyList(),
     val searchHistory: List<String> = emptyList(),
+    val quickStudyTopics: List<String> = emptyList(),
     val saveSearchHistory: Boolean = true,
     val detectedDeepLink: YouTubeDeepLinkTarget? = null,
     val results: List<YouTubeSearchResult> = emptyList(),
@@ -36,11 +44,14 @@ data class SearchUiState(
     val statusBanner: String? = null,
     val whitelistedChannelUrls: Set<String> = emptySet(),
     val savedPlaylistUrls: Set<String> = emptySet(),
-    val queuedVideoIds: Set<String> = emptySet(),
-    val popularFieldFilter: String = "Your Tracks",
-    val popularLanguageFilter: String = "All",
-    val popularChannels: List<CuratedChannel> = StudyTracksCatalog.popularChannels
-)
+    val queuedVideoIds: Set<String> = emptySet()
+) {
+    val hasActiveFilters: Boolean
+        get() = filterType != SearchFilterType.ALL ||
+            durationFilter != SearchDurationFilter.ANY ||
+            uploadDateFilter != SearchUploadDateFilter.ANY ||
+            sortOrder != SearchSortOrder.RELEVANCE
+}
 
 class SearchViewModel(
     private val youTubeRepository: YouTubeRepository,
@@ -50,14 +61,15 @@ class SearchViewModel(
     private data class LocalSearchState(
         val query: String = "",
         val filterType: SearchFilterType = SearchFilterType.ALL,
+        val durationFilter: SearchDurationFilter = SearchDurationFilter.ANY,
+        val uploadDateFilter: SearchUploadDateFilter = SearchUploadDateFilter.ANY,
+        val sortOrder: SearchSortOrder = SearchSortOrder.RELEVANCE,
         val isSearching: Boolean = false,
         val hasSearched: Boolean = false,
         val suggestions: List<String> = emptyList(),
         val results: List<YouTubeSearchResult> = emptyList(),
         val errorMessage: String? = null,
-        val statusBanner: String? = null,
-        val popularFieldFilter: String = "Your Tracks",
-        val popularLanguageFilter: String = "All"
+        val statusBanner: String? = null
     )
 
     private val local = MutableStateFlow(LocalSearchState())
@@ -67,26 +79,17 @@ class SearchViewModel(
         youTubeRepository.whitelistedChannels,
         youTubeRepository.playlists,
         youTubeRepository.queuedVideos,
-        studyRepository.preferencesFlow,
+        studyRepository.preferencesFlow
+            .map { Triple(it.selectedTracks, it.searchHistory, it.saveSearchHistory) }
+            .distinctUntilChanged(),
         local
-    ) { channels, playlists, queued, prefs, state ->
-        val popularByField = when (state.popularFieldFilter) {
-            "All Fields" -> StudyTracksCatalog.popularChannels
-            "Your Tracks" -> StudyTracksCatalog.curatedChannelsFor(
-                selectedTracks = prefs.selectedTracks,
-                preferredLanguage = "Both",
-                includeAllFields = prefs.selectedTracks.isEmpty()
-            )
-            else -> StudyTracksCatalog.popularChannels.filter {
-                it.topicTag.equals(state.popularFieldFilter, ignoreCase = true) ||
-                    it.trackId.equals(state.popularFieldFilter, ignoreCase = true)
-            }
-        }
-        val filteredPopular = when (state.popularLanguageFilter) {
-            "English" -> popularByField.filter { it.language == "English" }
-            "Hindi-English" -> popularByField.filter { it.language == "Hindi-English" }
-            else -> popularByField
-        }
+    ) { channels, playlists, queued, prefSlice, state ->
+        val (selectedTracks, searchHistory, saveSearchHistory) = prefSlice
+        val quickTopics = selectedTracks
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .ifEmpty { listOf("DSA & Algorithms", "System Design", "Linear Algebra", "Organic Chemistry") }
+            .take(4)
 
         val detectedLink = if (state.query.contains("youtube.com", true) || state.query.contains("youtu.be", true)) {
             YouTubeExtractorService.parseYouTubeDeepLink(state.query)
@@ -95,21 +98,22 @@ class SearchViewModel(
         SearchUiState(
             query = state.query,
             filterType = state.filterType,
+            durationFilter = state.durationFilter,
+            uploadDateFilter = state.uploadDateFilter,
+            sortOrder = state.sortOrder,
             isSearching = state.isSearching,
             hasSearched = state.hasSearched,
             suggestions = state.suggestions,
-            searchHistory = prefs.searchHistory,
-            saveSearchHistory = prefs.saveSearchHistory,
+            searchHistory = searchHistory,
+            quickStudyTopics = quickTopics,
+            saveSearchHistory = saveSearchHistory,
             detectedDeepLink = detectedLink,
             results = state.results,
             errorMessage = state.errorMessage,
             statusBanner = state.statusBanner,
             whitelistedChannelUrls = channels.map { it.channelUrl }.toSet(),
             savedPlaylistUrls = playlists.map { it.playlistUrl }.toSet(),
-            queuedVideoIds = queued.map { it.videoId }.toSet(),
-            popularFieldFilter = state.popularFieldFilter,
-            popularLanguageFilter = state.popularLanguageFilter,
-            popularChannels = filteredPopular
+            queuedVideoIds = queued.map { it.videoId }.toSet()
         )
     }.stateIn(
         scope = viewModelScope,
@@ -154,14 +158,57 @@ class SearchViewModel(
 
     fun selectFilter(filter: SearchFilterType) {
         local.update { it.copy(filterType = filter) }
-        if (local.value.query.isNotBlank()) {
-            submitSearch(local.value.query, filter)
+        if (local.value.query.isNotBlank() && local.value.hasSearched) {
+            submitSearch(filter = filter)
+        }
+    }
+
+    fun selectDurationFilter(duration: SearchDurationFilter) {
+        local.update { it.copy(durationFilter = duration) }
+        if (local.value.query.isNotBlank() && local.value.hasSearched) {
+            submitSearch(duration = duration)
+        }
+    }
+
+    fun selectUploadDateFilter(uploadDate: SearchUploadDateFilter) {
+        local.update { it.copy(uploadDateFilter = uploadDate) }
+        if (local.value.query.isNotBlank() && local.value.hasSearched) {
+            submitSearch(uploadDate = uploadDate)
+        }
+    }
+
+    fun selectSortOrder(sort: SearchSortOrder) {
+        local.update { it.copy(sortOrder = sort) }
+        if (local.value.query.isNotBlank() && local.value.hasSearched) {
+            submitSearch(sort = sort)
+        }
+    }
+
+    fun resetFilters() {
+        local.update {
+            it.copy(
+                filterType = SearchFilterType.ALL,
+                durationFilter = SearchDurationFilter.ANY,
+                uploadDateFilter = SearchUploadDateFilter.ANY,
+                sortOrder = SearchSortOrder.RELEVANCE
+            )
+        }
+        if (local.value.query.isNotBlank() && local.value.hasSearched) {
+            submitSearch(
+                filter = SearchFilterType.ALL,
+                duration = SearchDurationFilter.ANY,
+                uploadDate = SearchUploadDateFilter.ANY,
+                sort = SearchSortOrder.RELEVANCE
+            )
         }
     }
 
     fun submitSearch(
         query: String = local.value.query,
-        filter: SearchFilterType = local.value.filterType
+        filter: SearchFilterType = local.value.filterType,
+        duration: SearchDurationFilter = local.value.durationFilter,
+        uploadDate: SearchUploadDateFilter = local.value.uploadDateFilter,
+        sort: SearchSortOrder = local.value.sortOrder
     ) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
@@ -170,6 +217,9 @@ class SearchViewModel(
             it.copy(
                 query = trimmed,
                 filterType = filter,
+                durationFilter = duration,
+                uploadDateFilter = uploadDate,
+                sortOrder = sort,
                 isSearching = true,
                 hasSearched = true,
                 suggestions = emptyList(),
@@ -180,13 +230,19 @@ class SearchViewModel(
             if (!trimmed.startsWith("http", ignoreCase = true)) {
                 studyRepository.recordSearchQuery(trimmed)
             }
-            youTubeRepository.searchYouTube(trimmed, filter)
+            youTubeRepository.searchYouTube(
+                query = trimmed,
+                filterType = filter,
+                durationFilter = duration,
+                uploadDateFilter = uploadDate,
+                sortOrder = sort
+            )
                 .onSuccess { items ->
                     local.update {
                         it.copy(
                             isSearching = false,
                             results = items,
-                            errorMessage = if (items.isEmpty()) "No lectures or channels found for \"$trimmed\"." else null
+                            errorMessage = if (items.isEmpty()) "No lectures or channels match these filters for \"$trimmed\"." else null
                         )
                     }
                 }
@@ -199,14 +255,6 @@ class SearchViewModel(
                     }
                 }
         }
-    }
-
-    fun setPopularFieldFilter(field: String) {
-        local.update { it.copy(popularFieldFilter = field) }
-    }
-
-    fun setPopularLanguageFilter(lang: String) {
-        local.update { it.copy(popularLanguageFilter = lang) }
     }
 
     fun dismissBanner() {
@@ -277,24 +325,6 @@ class SearchViewModel(
                     topicTag = tag
                 )
                 local.update { it.copy(statusBanner = "Added ${result.name} to your feed.") }
-            }
-        }
-    }
-
-    fun toggleCuratedChannel(channel: CuratedChannel, isWhitelisted: Boolean) {
-        viewModelScope.launch {
-            if (isWhitelisted) {
-                youTubeRepository.unsubscribeChannel(channel.channelUrl)
-                local.update { it.copy(statusBanner = "Removed ${channel.name} from your feed.") }
-            } else {
-                youTubeRepository.subscribeChannel(
-                    channelUrl = channel.channelUrl,
-                    name = channel.name,
-                    avatarUrl = "",
-                    subscriberText = "${channel.focusSummary} · ${channel.language}",
-                    topicTag = channel.topicTag
-                )
-                local.update { it.copy(statusBanner = "Added ${channel.name} to your feed.") }
             }
         }
     }

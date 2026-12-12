@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -123,19 +126,39 @@ import com.example.data.local.entity.DownloadStatus
 import com.example.data.local.entity.DownloadedLectureEntity
 import com.example.playback.PlaybackProgressState
 import com.example.playback.SkippedSegmentNotice
+import com.example.ui.theme.AudioCoverButtonBg
+import com.example.ui.theme.AudioCoverOverlayHigh
+import com.example.ui.theme.AudioCoverOverlayLow
+import com.example.ui.theme.AudioCoverSurface
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.MediaHudBackdrop
+import com.example.ui.theme.MediaHudBackdropDeep
+import com.example.ui.theme.MediaHudBackdropSoft
+import com.example.ui.theme.MediaHudCaptionActive
+import com.example.ui.theme.MediaHudCaptionIdle
+import com.example.ui.theme.MediaScrimBottom
+import com.example.ui.theme.MediaScrimMid
+import com.example.ui.theme.MediaScrimTop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
+private enum class ActiveHudMenu {
+    NONE,
+    SPEED,
+    QUALITY,
+    FIT,
+    CAPTIONS,
+    SLEEP
+}
+
 /**
- * FluxTube `2 : 1 : 2` Video Gesture Arena + Native Compose Player HUD!
- * - Fixes the touch-swallowing bug where single taps never reached ExoPlayer controls.
+ * FluxTube `2 : 1 : 2` Video Gesture Arena + Native Compose Player HUD with inline floating pill selectors!
  * - Center 20%: Single-tap toggles HUD controls immediately (zero 300ms double-tap lag).
- * - Left 40%: Double-tap rewinds (accumulating -10s/-20s), vertical swipe adjusts Screen Brightness.
- * - Right 40%: Double-tap fast-forwards (accumulating +10s/+20s), vertical swipe adjusts Device Volume.
+ * - Left 40%: Double-tap rewinds, vertical swipe adjusts Screen Brightness.
+ * - Right 40%: Double-tap fast-forwards, vertical swipe adjusts Device Volume.
  * - Hold-press anywhere: Temporary 2x playback speed boost with floating pill indicator.
- * - Lock toggle + Fullscreen landscape toggle.
+ * - Inline HUD Pill Tray: Speed, Quality, Fit/Fill/Zoom, CC Language, and Sleep Timer expand directly inside the frame.
  */
 @Composable
 fun FluxVideoGestureAndHudOverlay(
@@ -148,13 +171,14 @@ fun FluxVideoGestureAndHudOverlay(
     effectiveSpeed: Float,
     playbackSpeed: Float,
     selectedQualityLabel: String,
-    hasQualityOptions: Boolean,
+    qualityOptions: List<VideoQualityOption>,
     videoFitMode: VideoFitMode,
     captionsEnabled: Boolean,
-    hasSubtitleTracks: Boolean,
-    hasMultipleSubtitles: Boolean,
+    subtitleTracks: List<SubtitleTrackOption>,
     selectedSubtitleLanguage: String?,
     isSleepTimerActive: Boolean,
+    sleepTimerRemainingSeconds: Long?,
+    sleepTimerEndOfVideo: Boolean,
     skipSeconds: Int,
     progressFlow: StateFlow<PlaybackProgressState>,
     captionLinesFlow: StateFlow<List<String>>,
@@ -163,12 +187,14 @@ fun FluxVideoGestureAndHudOverlay(
     onSeekToSeconds: (Long) -> Unit,
     onToggleFullscreen: () -> Unit,
     onHold2xChanged: (Boolean) -> Unit,
-    onOpenSpeedPicker: () -> Unit,
-    onOpenQualityPicker: () -> Unit,
-    onOpenFitModePicker: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onSelectQuality: (VideoQualityOption) -> Unit,
+    onSelectFitMode: (VideoFitMode) -> Unit,
     onToggleCaptions: () -> Unit,
-    onOpenCaptionsPicker: () -> Unit,
-    onOpenSleepTimer: () -> Unit,
+    onSelectSubtitleLanguage: (String?) -> Unit,
+    onSelectSleepMinutes: (Int) -> Unit,
+    onSelectSleepEndOfVideo: () -> Unit,
+    onCancelSleepTimer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -178,6 +204,7 @@ fun FluxVideoGestureAndHudOverlay(
 
     var controlsVisible by remember { mutableStateOf(false) }
     var controlsLocked by remember { mutableStateOf(false) }
+    var activeHudMenu by remember { mutableStateOf(ActiveHudMenu.NONE) }
     var activeDirection by remember { mutableIntStateOf(0) } // -1 rewind, 1 forward, 0 none
     var accumulatedSkipSec by remember { mutableIntStateOf(0) }
     var pulseNonce by remember { mutableIntStateOf(0) }
@@ -188,11 +215,14 @@ fun FluxVideoGestureAndHudOverlay(
     var swipeIndicatorFraction by remember { mutableFloatStateOf(0.5f) }
     var swipeNonce by remember { mutableIntStateOf(0) }
 
-    // Auto-hide HUD after 3.2s while playing
-    LaunchedEffect(controlsVisible, isPlaying, interactionNonce) {
-        if (controlsVisible && isPlaying) {
-            delay(3200L)
+    // Auto-hide HUD after 3.2s (or 6.5s while an inline pill tray is open)
+    LaunchedEffect(controlsVisible, isPlaying, interactionNonce, activeHudMenu) {
+        if (!controlsVisible) {
+            activeHudMenu = ActiveHudMenu.NONE
+        } else if (isPlaying) {
+            delay(if (activeHudMenu != ActiveHudMenu.NONE) 6500L else 3200L)
             controlsVisible = false
+            activeHudMenu = ActiveHudMenu.NONE
         }
     }
 
@@ -295,7 +325,7 @@ fun FluxVideoGestureAndHudOverlay(
                     enter = fadeIn() + scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
                     exit = fadeOut() + scaleOut(targetScale = 1.08f)
                 ) {
-                    Surface(shape = CircleShape, color = Color(0xCC101114)) {
+                    Surface(shape = CircleShape, color = MediaHudBackdrop) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -378,7 +408,7 @@ fun FluxVideoGestureAndHudOverlay(
                     enter = fadeIn() + scaleIn(initialScale = 0.8f, animationSpec = spring(stiffness = Spring.StiffnessMedium)),
                     exit = fadeOut() + scaleOut(targetScale = 1.08f)
                 ) {
-                    Surface(shape = CircleShape, color = Color(0xCC101114)) {
+                    Surface(shape = CircleShape, color = MediaHudBackdrop) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -410,7 +440,7 @@ fun FluxVideoGestureAndHudOverlay(
                 .align(Alignment.TopCenter)
                 .padding(top = 12.dp)
         ) {
-            Surface(shape = CircleShape, color = Color(0xDD101114)) {
+            Surface(shape = CircleShape, color = MediaHudBackdrop) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -443,7 +473,7 @@ fun FluxVideoGestureAndHudOverlay(
                 .align(Alignment.TopCenter)
                 .padding(top = 14.dp)
         ) {
-            Surface(shape = CircleShape, color = Color(0xDD101114)) {
+            Surface(shape = CircleShape, color = MediaHudBackdrop) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -517,158 +547,345 @@ fun FluxVideoGestureAndHudOverlay(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0.0f to Color(0xBB090A0E),
-                            0.45f to Color(0x28090A0E),
-                            1.0f to Color(0xCC090A0E)
+                            0.0f to MediaScrimTop,
+                            0.45f to MediaScrimMid,
+                            1.0f to MediaScrimBottom
                         )
                     )
+                    .then(
+                        if (isFullscreen) Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+                        else Modifier
+                    )
             ) {
-                // Top Bar inside Video HUD: Lock on left + Quick Controls (CC, Speed, Quality, Sleep Timer) on right
-                Row(
+                // Top Bar inside Video HUD: Lock on left + Quick Pills + Inline Floating Pill Tray
+                Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                controlsLocked = !controlsLocked
-                                interactionNonce++
-                            },
-                        shape = CircleShape,
-                        color = Color(0x99101114)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    controlsLocked = !controlsLocked
+                                    if (controlsLocked) activeHudMenu = ActiveHudMenu.NONE
+                                    interactionNonce++
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = if (controlsLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                                contentDescription = if (controlsLocked) "Unlock controls" else "Lock controls",
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            if (controlsLocked) {
-                                Text(
-                                    text = "Locked",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = MediaHudBackdropSoft
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (controlsLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                                        contentDescription = if (controlsLocked) "Unlock controls" else "Lock controls",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    if (controlsLocked) {
+                                        Text(
+                                            text = "Locked",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
 
-                    if (!controlsLocked) {
-                        Row(
-                            modifier = Modifier
-                                .padding(start = 8.dp)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (hasSubtitleTracks) {
+                        if (!controlsLocked) {
+                            Row(
+                                modifier = Modifier
+                                    .padding(start = 8.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (subtitleTracks.isNotEmpty()) {
+                                    HudActionPill(
+                                        label = if (captionsEnabled && !selectedSubtitleLanguage.isNullOrBlank()) {
+                                            "CC · ${selectedSubtitleLanguage.take(3).uppercase()}"
+                                        } else {
+                                            "CC"
+                                        },
+                                        icon = Icons.Filled.ClosedCaption,
+                                        active = captionsEnabled,
+                                        onClick = {
+                                            interactionNonce++
+                                            onToggleCaptions()
+                                        },
+                                        modifier = Modifier.testTag("hud_captions_button")
+                                    )
+                                    if (subtitleTracks.size > 1) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(CircleShape)
+                                                .testTag("hud_captions_lang_button")
+                                                .clickable {
+                                                    interactionNonce++
+                                                    activeHudMenu = if (activeHudMenu == ActiveHudMenu.CAPTIONS) {
+                                                        ActiveHudMenu.NONE
+                                                    } else {
+                                                        ActiveHudMenu.CAPTIONS
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Surface(
+                                                modifier = Modifier.size(30.dp),
+                                                shape = CircleShape,
+                                                color = if (activeHudMenu == ActiveHudMenu.CAPTIONS) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MediaHudBackdropSoft
+                                                }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.KeyboardArrowDown,
+                                                        contentDescription = "Choose subtitle language",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 HudActionPill(
-                                    label = if (captionsEnabled && !selectedSubtitleLanguage.isNullOrBlank()) {
-                                        "CC Â· ${selectedSubtitleLanguage.take(3).uppercase()}"
-                                    } else {
-                                        "CC"
-                                    },
-                                    icon = Icons.Filled.ClosedCaption,
-                                    active = captionsEnabled,
+                                    label = formatCompactSpeed(playbackSpeed),
+                                    icon = Icons.Filled.Speed,
+                                    active = playbackSpeed != 1.0f || activeHudMenu == ActiveHudMenu.SPEED,
                                     onClick = {
                                         interactionNonce++
-                                        onToggleCaptions()
+                                        activeHudMenu = if (activeHudMenu == ActiveHudMenu.SPEED) {
+                                            ActiveHudMenu.NONE
+                                        } else {
+                                            ActiveHudMenu.SPEED
+                                        }
                                     },
-                                    modifier = Modifier.testTag("hud_captions_button")
+                                    modifier = Modifier.testTag("hud_speed_button")
                                 )
-                                if (captionsEnabled && hasMultipleSubtitles) {
+
+                                if (qualityOptions.isNotEmpty()) {
+                                    HudActionPill(
+                                        label = formatCompactQuality(selectedQualityLabel),
+                                        icon = null,
+                                        active = activeHudMenu == ActiveHudMenu.QUALITY,
+                                        onClick = {
+                                            interactionNonce++
+                                            activeHudMenu = if (activeHudMenu == ActiveHudMenu.QUALITY) {
+                                                ActiveHudMenu.NONE
+                                            } else {
+                                                ActiveHudMenu.QUALITY
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("hud_quality_button")
+                                    )
+                                }
+
+                                HudActionPill(
+                                    label = videoFitMode.label,
+                                    icon = Icons.Filled.AspectRatio,
+                                    active = videoFitMode != VideoFitMode.FIT || activeHudMenu == ActiveHudMenu.FIT,
+                                    onClick = {
+                                        interactionNonce++
+                                        activeHudMenu = if (activeHudMenu == ActiveHudMenu.FIT) {
+                                            ActiveHudMenu.NONE
+                                        } else {
+                                            ActiveHudMenu.FIT
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("hud_fit_mode_button")
+                                )
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .testTag("hud_sleep_timer_button")
+                                        .clickable {
+                                            interactionNonce++
+                                            activeHudMenu = if (activeHudMenu == ActiveHudMenu.SLEEP) {
+                                                ActiveHudMenu.NONE
+                                            } else {
+                                                ActiveHudMenu.SLEEP
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Surface(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .testTag("hud_captions_lang_button")
-                                            .clickable {
-                                                interactionNonce++
-                                                onOpenCaptionsPicker()
-                                            },
+                                        modifier = Modifier.size(32.dp),
                                         shape = CircleShape,
-                                        color = Color(0xAA101114)
+                                        color = if (isSleepTimerActive || activeHudMenu == ActiveHudMenu.SLEEP) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+                                        } else {
+                                            MediaHudBackdropSoft
+                                        }
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                                contentDescription = "Choose subtitle language",
+                                                imageVector = Icons.Filled.Bedtime,
+                                                contentDescription = "Sleep Timer",
                                                 tint = Color.White,
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(15.dp)
                                             )
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
 
-                            HudActionPill(
-                                label = formatCompactSpeed(playbackSpeed),
-                                icon = Icons.Filled.Speed,
-                                active = playbackSpeed != 1.0f,
-                                onClick = {
-                                    interactionNonce++
-                                    onOpenSpeedPicker()
-                                },
-                                modifier = Modifier.testTag("hud_speed_button")
-                            )
-
-                            if (hasQualityOptions) {
-                                HudActionPill(
-                                    label = formatCompactQuality(selectedQualityLabel),
-                                    icon = null,
-                                    active = false,
-                                    onClick = {
-                                        interactionNonce++
-                                        onOpenQualityPicker()
-                                    },
-                                    modifier = Modifier.testTag("hud_quality_button")
-                                )
-                            }
-
-                            HudActionPill(
-                                label = videoFitMode.label,
-                                icon = Icons.Filled.AspectRatio,
-                                active = videoFitMode != VideoFitMode.FIT,
-                                onClick = {
-                                    interactionNonce++
-                                    onOpenFitModePicker()
-                                },
-                                modifier = Modifier.testTag("hud_fit_mode_button")
-                            )
-
-                            Surface(
+                    // Inline Floating Pill Tray (replaces full-screen/tall bottom sheets)
+                    AnimatedVisibility(
+                        visible = activeHudMenu != ActiveHudMenu.NONE && !controlsLocked,
+                        enter = fadeIn() + slideInVertically { -it / 3 },
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MediaHudBackdropDeep,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                            modifier = Modifier.testTag("hud_inline_pill_tray")
+                        ) {
+                            Row(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .testTag("hud_sleep_timer_button")
-                                    .clickable {
-                                        interactionNonce++
-                                        onOpenSleepTimer()
-                                    },
-                                shape = CircleShape,
-                                color = if (isSleepTimerActive) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.9f)
-                                } else {
-                                    Color(0x99101114)
-                                }
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Bedtime,
-                                        contentDescription = "Sleep Timer",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
+                                when (activeHudMenu) {
+                                    ActiveHudMenu.SPEED -> {
+                                        listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f).forEach { spd ->
+                                            val label = formatCompactSpeed(spd)
+                                            HudSubMenuPill(
+                                                label = label,
+                                                selected = kotlin.math.abs(playbackSpeed - spd) < 0.02f,
+                                                onClick = {
+                                                    interactionNonce++
+                                                    onSelectSpeed(spd)
+                                                    activeHudMenu = ActiveHudMenu.NONE
+                                                },
+                                                modifier = Modifier.testTag("hud_speed_pill_$label")
+                                            )
+                                        }
+                                    }
+                                    ActiveHudMenu.QUALITY -> {
+                                        qualityOptions.forEach { option ->
+                                            val compact = if (option.fps > 30 && !option.label.contains("p60")) {
+                                                "${formatCompactQuality(option.label)}60"
+                                            } else {
+                                                formatCompactQuality(option.label)
+                                            }
+                                            HudSubMenuPill(
+                                                label = compact,
+                                                selected = option.label == selectedQualityLabel,
+                                                onClick = {
+                                                    interactionNonce++
+                                                    onSelectQuality(option)
+                                                    activeHudMenu = ActiveHudMenu.NONE
+                                                },
+                                                modifier = Modifier.testTag("hud_quality_pill_${option.label}")
+                                            )
+                                        }
+                                    }
+                                    ActiveHudMenu.FIT -> {
+                                        VideoFitMode.entries.forEach { mode ->
+                                            HudSubMenuPill(
+                                                label = mode.label,
+                                                selected = videoFitMode == mode,
+                                                onClick = {
+                                                    interactionNonce++
+                                                    onSelectFitMode(mode)
+                                                    activeHudMenu = ActiveHudMenu.NONE
+                                                },
+                                                modifier = Modifier.testTag("hud_fit_pill_${mode.name}")
+                                            )
+                                        }
+                                    }
+                                    ActiveHudMenu.CAPTIONS -> {
+                                        HudSubMenuPill(
+                                            label = "Off",
+                                            selected = !captionsEnabled,
+                                            onClick = {
+                                                interactionNonce++
+                                                onSelectSubtitleLanguage(null)
+                                                activeHudMenu = ActiveHudMenu.NONE
+                                            },
+                                            modifier = Modifier.testTag("hud_cc_pill_off")
+                                        )
+                                        subtitleTracks.forEach { track ->
+                                            val selected = captionsEnabled &&
+                                                track.languageCode.equals(selectedSubtitleLanguage, ignoreCase = true)
+                                            HudSubMenuPill(
+                                                label = track.label,
+                                                selected = selected,
+                                                onClick = {
+                                                    interactionNonce++
+                                                    onSelectSubtitleLanguage(track.languageCode)
+                                                    activeHudMenu = ActiveHudMenu.NONE
+                                                },
+                                                modifier = Modifier.testTag("hud_cc_pill_${track.languageCode}")
+                                            )
+                                        }
+                                    }
+                                    ActiveHudMenu.SLEEP -> {
+                                        HudSubMenuPill(
+                                            label = "Off",
+                                            selected = !isSleepTimerActive,
+                                            onClick = {
+                                                interactionNonce++
+                                                onCancelSleepTimer()
+                                                activeHudMenu = ActiveHudMenu.NONE
+                                            },
+                                            modifier = Modifier.testTag("hud_sleep_pill_off")
+                                        )
+                                        listOf(15, 30, 45, 60).forEach { mins ->
+                                            val selected = !sleepTimerEndOfVideo &&
+                                                sleepTimerRemainingSeconds != null &&
+                                                kotlin.math.abs((sleepTimerRemainingSeconds / 60L) - mins) <= 1
+                                            HudSubMenuPill(
+                                                label = "${mins}m",
+                                                selected = selected,
+                                                onClick = {
+                                                    interactionNonce++
+                                                    onSelectSleepMinutes(mins)
+                                                    activeHudMenu = ActiveHudMenu.NONE
+                                                },
+                                                modifier = Modifier.testTag("hud_sleep_pill_${mins}m")
+                                            )
+                                        }
+                                        HudSubMenuPill(
+                                            label = "End",
+                                            selected = sleepTimerEndOfVideo,
+                                            onClick = {
+                                                interactionNonce++
+                                                onSelectSleepEndOfVideo()
+                                                activeHudMenu = ActiveHudMenu.NONE
+                                            },
+                                            modifier = Modifier.testTag("hud_sleep_pill_end")
+                                        )
+                                    }
+                                    ActiveHudMenu.NONE -> Unit
                                 }
                             }
                         }
@@ -685,14 +902,14 @@ fun FluxVideoGestureAndHudOverlay(
                         if (!isLive) {
                             Surface(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         interactionNonce++
                                         triggerSeek(-1)
                                     },
                                 shape = CircleShape,
-                                color = Color(0x88101114)
+                                color = MediaHudBackdropSoft.copy(alpha = 0.55f)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -715,7 +932,7 @@ fun FluxVideoGestureAndHudOverlay(
                                     onTogglePlayPause()
                                 },
                             shape = CircleShape,
-                            color = Color(0xCC101114)
+                            color = MediaHudBackdrop
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 if (isBuffering) {
@@ -738,14 +955,14 @@ fun FluxVideoGestureAndHudOverlay(
                         if (!isLive) {
                             Surface(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .clickable {
                                         interactionNonce++
                                         triggerSeek(1)
                                     },
                                 shape = CircleShape,
-                                color = Color(0x88101114)
+                                color = MediaHudBackdropSoft.copy(alpha = 0.55f)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
@@ -783,25 +1000,30 @@ fun FluxVideoGestureAndHudOverlay(
                         ) {
                             HudTimestampBadge(progressFlow = progressFlow, isLive = isLive)
 
-                            Surface(
+                            Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
                                     .testTag("player_fullscreen_toggle")
                                     .clickable {
                                         interactionNonce++
                                         onToggleFullscreen()
                                     },
-                                shape = CircleShape,
-                                color = Color(0x99101114)
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                                        contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                Surface(
+                                    modifier = Modifier.size(36.dp),
+                                    shape = CircleShape,
+                                    color = MediaHudBackdropSoft
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                                            contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -826,7 +1048,7 @@ private fun IsolatedCaptionOverlay(
     Surface(
         modifier = modifier.testTag("live_video_captions_overlay"),
         shape = MaterialTheme.shapes.small,
-        color = if (controlsVisible) Color(0xEE0B0C10) else Color(0xCC0B0C10)
+        color = if (controlsVisible) MediaHudCaptionActive else MediaHudCaptionIdle
     ) {
         Text(
             text = captionText,
@@ -962,9 +1184,9 @@ private fun HudTimestampBadge(
     isLive: Boolean
 ) {
     val progress by progressFlow.collectAsStateWithLifecycle()
-    Surface(shape = CircleShape, color = Color(0x99101114)) {
+    Surface(shape = CircleShape, color = MediaHudBackdropSoft) {
         val text = if (isLive) {
-            "â— LIVE"
+            "● LIVE"
         } else {
             val pos = formatTimestampSeconds(progress.positionMs / 1000L)
             val dur = if (progress.durationMs > 0L) " / ${formatTimestampSeconds(progress.durationMs / 1000L)}" else ""
@@ -976,7 +1198,7 @@ private fun HudTimestampBadge(
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.SemiBold
             ),
-            color = if (isLive) Color(0xFFFF5252) else Color.White,
+            color = if (isLive) MaterialTheme.colorScheme.error else Color.White,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
         )
     }
@@ -1016,6 +1238,47 @@ private fun HudCompactScrubber(
 }
 
 @Composable
+private fun HudSubMenuPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.heightIn(min = 28.dp),
+            shape = CircleShape,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                Color.White.copy(alpha = 0.12f)
+            }
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    ),
+                    color = Color.White,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun HudActionPill(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector?,
@@ -1023,45 +1286,50 @@ private fun HudActionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Box(
         modifier = modifier
-            .height(30.dp)
+            .heightIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
-        shape = CircleShape,
-        color = if (active) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
-        } else {
-            Color(0x99101114)
-        },
-        border = if (active) {
-            BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
-        } else {
-            null
-        }
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        Surface(
+            modifier = Modifier.heightIn(min = 30.dp),
+            shape = CircleShape,
+            color = if (active) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+            } else {
+                MediaHudBackdropSoft
+            },
+            border = if (active) {
+                BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+            } else {
+                null
+            }
         ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = Color.White,
-                    modifier = Modifier.size(14.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = Color.White,
+                    maxLines = 1
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = JetBrainsMonoFontFamily,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = Color.White,
-                maxLines = 1
-            )
         }
     }
 }
@@ -1148,7 +1416,7 @@ fun VideoQualityPickerSheet(
                                 val mb = option.contentLengthBytes / (1024f * 1024f)
                                 add(String.format(Locale.US, "%.0f MB", mb))
                             }
-                        }.joinToString(" Â· ").ifBlank { "Direct HD stream" }
+                        }.joinToString(" · ").ifBlank { "Direct HD stream" }
                     }
                     Surface(
                         modifier = Modifier
@@ -1278,7 +1546,7 @@ fun PlaybackSpeedPickerSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 StudioPill(
-                    label = "âˆ’0.1x Slower",
+                    label = "−0.1x Slower",
                     selected = false,
                     onClick = {
                         val next = ((currentSpeed - 0.1f).coerceIn(0.5f, 3.0f) * 10f).toInt() / 10f
@@ -1455,7 +1723,7 @@ fun AudioOnlyCoverViewport(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF171513))
+            .background(AudioCoverSurface)
     ) {
         if (thumbnailUrl.isNotBlank()) {
             AsyncImage(
@@ -1471,7 +1739,7 @@ fun AudioOnlyCoverViewport(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0x88121110), Color(0xEE121110))
+                        listOf(AudioCoverOverlayLow, AudioCoverOverlayHigh)
                     )
                 )
         )
@@ -1490,7 +1758,7 @@ fun AudioOnlyCoverViewport(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0x33FFFFFF)
+                    color = AudioCoverButtonBg
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1504,7 +1772,7 @@ fun AudioOnlyCoverViewport(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Audio Mode Â· Background Ready",
+                            text = "Audio Mode · Background Ready",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White
                         )
@@ -1516,7 +1784,7 @@ fun AudioOnlyCoverViewport(
                         .clip(CircleShape)
                         .clickable(onClick = onSwitchToVideo),
                     shape = CircleShape,
-                    color = Color(0x33FFFFFF)
+                    color = AudioCoverButtonBg
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1585,7 +1853,7 @@ fun AudioOnlyCoverViewport(
                         Icon(
                             imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color(0xFF141312),
+                            tint = AudioCoverSurface,
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -1646,13 +1914,13 @@ fun SponsorBlockSkipBanner(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Dismiss",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -1833,25 +2101,21 @@ fun PlaybackSettingsSheet(
     selectedSubtitleLanguage: String?,
     captionsEnabled: Boolean,
     playbackSpeed: Float,
-    videoFitMode: VideoFitMode,
     isAudioOnly: Boolean,
     isLooping: Boolean,
     skipSilenceEnabled: Boolean,
     volumeBoostEnabled: Boolean,
     sponsorBlockEnabled: Boolean,
-    doubleTapSkipSeconds: Int,
     onSelectQuality: (VideoQualityOption) -> Unit,
     onSelectAudioTrack: (AudioTrackOption) -> Unit,
     onSelectSubtitleLanguage: (String?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onSelectBackend: (PlaybackBackend) -> Unit,
-    onSelectFitMode: (VideoFitMode) -> Unit,
     onToggleAudioOnly: () -> Unit,
     onToggleLooping: () -> Unit,
     onToggleSkipSilence: () -> Unit,
     onToggleVolumeBoost: () -> Unit,
     onToggleSponsorBlock: (Boolean) -> Unit,
-    onSelectSkipSeconds: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(
@@ -1982,34 +2246,13 @@ fun PlaybackSettingsSheet(
                 }
             }
 
-            // Video Fit Modes & Double-Tap Interval
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StudioSectionLabel("Video Fit & Seek Interval")
-                WrapChipRow(horizontalSpacing = 8.dp, verticalSpacing = 8.dp) {
-                    VideoFitMode.entries.forEach { mode ->
-                        StudioPill(
-                            label = mode.label,
-                            selected = videoFitMode == mode,
-                            onClick = { onSelectFitMode(mode) }
-                        )
-                    }
-                    listOf(5, 10, 15, 30).forEach { secs ->
-                        StudioPill(
-                            label = "Â±${secs}s",
-                            selected = doubleTapSkipSeconds == secs,
-                            onClick = { onSelectSkipSeconds(secs) }
-                        )
-                    }
-                }
-            }
-
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-            // FluxTube Audio Enhancements: Skip Silence, Volume Boost, Loop, Audio-Only, SponsorBlock
+            // Audio Enhancements: Skip Silence, Volume Boost, Loop, Audio-Only, SponsorBlock
             StudioSwitchRow(
                 icon = Icons.Filled.Speed,
                 title = "Skip Silence (Lecture Fast-Study)",
-                subtitle = "Automatically skip quiet pauses in spoken coding lectures",
+                subtitle = "Automatically skip quiet pauses in spoken lectures",
                 checked = skipSilenceEnabled,
                 onCheckedChange = { onToggleSkipSilence() }
             )
@@ -2182,7 +2425,7 @@ fun LectureDownloadSheet(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "${downloadEntry.qualityLabel} Â· ${downloadEntry.status}",
+                                    text = "${downloadEntry.qualityLabel} · ${downloadEntry.status}",
                                     style = MaterialTheme.typography.titleSmall
                                 )
                             }
@@ -2253,7 +2496,7 @@ fun LectureDownloadSheet(
                 }
             }
 
-            StudioSectionLabel("Download Video (MP4 Â· Zero-FFmpeg Native Muxer)")
+            StudioSectionLabel("Download Video (MP4 · Zero-FFmpeg Native Muxer)")
             if (mp4Options.isEmpty()) {
                 Button(
                     onClick = {
@@ -2271,7 +2514,7 @@ fun LectureDownloadSheet(
                 WrapChipRow(horizontalSpacing = 8.dp, verticalSpacing = 8.dp) {
                     mp4Options.forEach { opt ->
                         val sizeSuffix = if (opt.contentLengthBytes > 0L) {
-                            String.format(Locale.US, " Â· %.0fMB", opt.contentLengthBytes / (1024.0 * 1024.0))
+                            String.format(Locale.US, " · %.0fMB", opt.contentLengthBytes / (1024.0 * 1024.0))
                         } else ""
                         StudioPill(
                             label = "${opt.label}$sizeSuffix",
@@ -2288,7 +2531,7 @@ fun LectureDownloadSheet(
 
             StudioSectionLabel("Download Audio Only (Compact Lecture Podcast)")
             StudioPill(
-                label = "Audio Only (M4A Â· ~128 kbps)",
+                label = "Audio Only (M4A · ~128 kbps)",
                 selected = false,
                 leadingIcon = Icons.Filled.Headphones,
                 onClick = {

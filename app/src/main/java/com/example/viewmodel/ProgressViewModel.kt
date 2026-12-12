@@ -21,7 +21,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -62,7 +64,6 @@ data class TopicMasteryProgress(
 )
 
 data class ProgressUiState(
-    val todayTasks: List<ChecklistTaskEntity> = emptyList(),
     val currentStreakDays: Int = 0,
     val totalFocusMinutes: Int = 0,
     val completedVideosCount: Int = 0,
@@ -70,6 +71,7 @@ data class ProgressUiState(
     val heatmapCells: List<HeatmapDayCell> = emptyList(),
     val weeklyBars: List<DailyActivityBar> = emptyList(),
     val preferences: UserPreferences = UserPreferences(),
+    val topicTags: List<String> = listOf("Math", "Science", "Exams", "Finance", "Coding", "General"),
     val downloadedLectures: List<DownloadedLectureEntity> = emptyList(),
     val watchHistoryVideos: List<CachedVideoEntity> = emptyList(),
     val savedQueueVideos: List<CachedVideoEntity> = emptyList(),
@@ -98,48 +100,48 @@ class ProgressViewModel(
     )
 
     private val local = MutableStateFlow(LocalLibraryState())
+    private val currentEpochDayFlow = MutableStateFlow(LocalDate.now().toEpochDay())
     private var playlistObserverJob: Job? = null
-    private val todayEpochDay: Long = LocalDate.now().toEpochDay()
 
     val uiState: StateFlow<ProgressUiState> = combine(
-        studyRepository.observeChecklistForDay(todayEpochDay),
         studyRepository.allChecklistTasks,
         studyRepository.allFocusSessions,
         studyRepository.allTimetableBlocks,
         youTubeRepository.completedVideos,
         youTubeRepository.playlists,
-        studyRepository.preferencesFlow,
+        studyRepository.preferencesFlow.map { it.selectedTracks }.distinctUntilChanged(),
         youTubeRepository.watchHistoryVideos,
         youTubeRepository.queuedVideos,
         youTubeRepository.allDownloads,
         youTubeRepository.allPlaylistVideos,
         studyRepository.allNotes,
-        local
+        local,
+        currentEpochDayFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
-        val todayTasks = values[0] as List<ChecklistTaskEntity>
+        val allTasks = values[0] as List<ChecklistTaskEntity>
         @Suppress("UNCHECKED_CAST")
-        val allTasks = values[1] as List<ChecklistTaskEntity>
+        val focusSessions = values[1] as List<FocusSessionEntity>
         @Suppress("UNCHECKED_CAST")
-        val focusSessions = values[2] as List<FocusSessionEntity>
+        val allBlocks = values[2] as List<TimetableBlockEntity>
         @Suppress("UNCHECKED_CAST")
-        val allBlocks = values[3] as List<TimetableBlockEntity>
+        val completedVideos = values[3] as List<CachedVideoEntity>
         @Suppress("UNCHECKED_CAST")
-        val completedVideos = values[4] as List<CachedVideoEntity>
+        val playlists = values[4] as List<CachedPlaylistEntity>
         @Suppress("UNCHECKED_CAST")
-        val playlists = values[5] as List<CachedPlaylistEntity>
-        val prefs = values[6] as UserPreferences
+        val selectedTracks = values[5] as Set<String>
         @Suppress("UNCHECKED_CAST")
-        val watchHistory = values[7] as List<CachedVideoEntity>
+        val watchHistory = values[6] as List<CachedVideoEntity>
         @Suppress("UNCHECKED_CAST")
-        val savedQueue = values[8] as List<CachedVideoEntity>
+        val savedQueue = values[7] as List<CachedVideoEntity>
         @Suppress("UNCHECKED_CAST")
-        val downloads = values[9] as List<DownloadedLectureEntity>
+        val downloads = values[8] as List<DownloadedLectureEntity>
         @Suppress("UNCHECKED_CAST")
-        val allPlaylistVideos = values[10] as List<CachedVideoEntity>
+        val allPlaylistVideos = values[9] as List<CachedVideoEntity>
         @Suppress("UNCHECKED_CAST")
-        val allNotes = values[11] as List<VideoNoteEntity>
-        val localState = values[12] as LocalLibraryState
+        val allNotes = values[10] as List<VideoNoteEntity>
+        val localState = values[11] as LocalLibraryState
+        val todayEpochDay = values[12] as Long
 
         val minutesByDay = mutableMapOf<Long, Int>()
         focusSessions.forEach { session ->
@@ -154,7 +156,7 @@ class ProgressViewModel(
             minutesByDay[task.dateEpochDay] = (minutesByDay[task.dateEpochDay] ?: 0) + 15
         }
 
-        val today = LocalDate.now()
+        val today = LocalDate.ofEpochDay(todayEpochDay)
         val heatmap = (83 downTo 0).map { daysAgo ->
             val day = today.minusDays(daysAgo.toLong()).toEpochDay()
             val mins = minutesByDay[day] ?: 0
@@ -230,7 +232,7 @@ class ProgressViewModel(
         }
 
         val activeTopicChips = StudyTracksCatalog.allTracks
-            .filter { it.id in prefs.selectedTracks }
+            .filter { it.id in selectedTracks }
             .map { it.shortChip }
         val discoveredTopics = (activeTopicChips +
             completedVideos.map { it.topicTag } +
@@ -271,15 +273,19 @@ class ProgressViewModel(
             it.totalCount > 0 && it.completedCount >= it.totalCount
         }
 
+        val topicTags = (activeTopicChips + listOf("Math", "Science", "Exams", "Finance", "Coding", "General"))
+            .distinct()
+            .take(10)
+
         ProgressUiState(
-            todayTasks = todayTasks,
             currentStreakDays = streak,
             totalFocusMinutes = focusSessions.sumOf { it.durationMinutes },
             completedVideosCount = completedVideos.size,
             completedPlaylistsCount = completedPlaylists,
             heatmapCells = heatmap,
             weeklyBars = weeklyBars,
-            preferences = prefs,
+            preferences = UserPreferences(selectedTracks = selectedTracks),
+            topicTags = topicTags,
             downloadedLectures = downloads,
             watchHistoryVideos = watchHistory,
             savedQueueVideos = savedQueue,
@@ -295,9 +301,16 @@ class ProgressViewModel(
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(30_000),
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ProgressUiState()
     )
+
+    fun refreshDateIfNeeded() {
+        val today = LocalDate.now().toEpochDay()
+        if (currentEpochDayFlow.value != today) {
+            currentEpochDayFlow.value = today
+        }
+    }
 
     fun openPlaylist(playlist: CachedPlaylistEntity) {
         playlistObserverJob?.cancel()
@@ -356,22 +369,10 @@ class ProgressViewModel(
         local.update { it.copy(statusBanner = null) }
     }
 
-    fun addChecklistTask(title: String, topicTag: String) {
-        if (title.isBlank()) return
+    fun clearCompletedFromQueue() {
         viewModelScope.launch {
-            studyRepository.addChecklistTask(title, topicTag)
-        }
-    }
-
-    fun toggleChecklistTask(task: ChecklistTaskEntity) {
-        viewModelScope.launch {
-            studyRepository.toggleChecklistTask(task.id, !task.isCompleted)
-        }
-    }
-
-    fun deleteChecklistTask(taskId: Long) {
-        viewModelScope.launch {
-            studyRepository.deleteChecklistTask(taskId)
+            youTubeRepository.clearCompletedFromQueue()
+            local.update { it.copy(statusBanner = "Cleared completed lectures from queue.") }
         }
     }
 

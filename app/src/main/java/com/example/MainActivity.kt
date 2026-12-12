@@ -16,7 +16,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -27,12 +26,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.VideoLibrary
@@ -44,15 +41,20 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -77,7 +79,6 @@ import com.example.ui.components.MiniPlayerBar
 import com.example.ui.screens.ChannelDetailScreen
 import com.example.ui.screens.ChannelsScreen
 import com.example.ui.screens.FeedScreen
-import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.ProgressScreen
@@ -85,6 +86,8 @@ import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TimetableScreen
 import com.example.ui.theme.FocusDeckTheme
+import com.example.ui.theme.LocalBottomDockPadding
+import com.example.ui.theme.LocalReduceMotion
 import com.example.viewmodel.ChannelDetailViewModel
 import com.example.viewmodel.ChannelsViewModel
 import com.example.viewmodel.FeedViewModel
@@ -113,7 +116,6 @@ private enum class TopTab {
     HOME,
     CHANNELS,
     PLAN,
-    NOTES,
     LIBRARY
 }
 
@@ -174,7 +176,10 @@ class MainActivity : ComponentActivity() {
             val prefs by appContainer.preferencesStore.preferencesFlow
                 .collectAsStateWithLifecycle(initialValue = null)
 
-            FocusDeckTheme(themeMode = prefs?.themeMode ?: ThemeMode.SYSTEM) {
+            FocusDeckTheme(
+                themeMode = prefs?.themeMode ?: ThemeMode.SYSTEM,
+                dynamicColor = prefs?.dynamicColor ?: false
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -207,7 +212,7 @@ class MainActivity : ComponentActivity() {
                         else -> {
                             FocusDeckRoot(
                                 appContainer = appContainer,
-                                userPrefs = loadedPrefs,
+                                selectedTracks = loadedPrefs.selectedTracks,
                                 isInPipMode = isInPipMode,
                                 onEnterPip = { enterPipNow() },
                                 pendingDeepLink = pendingDeepLink,
@@ -224,7 +229,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun FocusDeckRoot(
     appContainer: AppContainer,
-    userPrefs: UserPreferences,
+    selectedTracks: Set<String>,
     isInPipMode: Boolean,
     onEnterPip: () -> Unit,
     pendingDeepLink: YouTubeDeepLinkTarget?,
@@ -260,12 +265,8 @@ private fun FocusDeckRoot(
     )
 
     var selectedTab by rememberSaveable { mutableStateOf(TopTab.HOME) }
-    var visitedTabs by remember { mutableStateOf(setOf(TopTab.HOME)) }
 
     fun selectTopTab(tab: TopTab) {
-        if (tab !in visitedTabs) {
-            visitedTabs = visitedTabs + tab
-        }
         selectedTab = tab
     }
 
@@ -305,13 +306,6 @@ private fun FocusDeckRoot(
             testTag = "nav_tab_timetable"
         ),
         FluxNavTab(
-            route = TopTab.NOTES,
-            label = stringResource(R.string.nav_notes),
-            selectedIcon = Icons.Filled.EditNote,
-            unselectedIcon = Icons.Outlined.EditNote,
-            testTag = "nav_tab_notes"
-        ),
-        FluxNavTab(
             route = TopTab.LIBRARY,
             label = stringResource(R.string.nav_progress),
             selectedIcon = Icons.Filled.VideoLibrary,
@@ -325,7 +319,7 @@ private fun FocusDeckRoot(
     val isPlayerScreen = currentDestination?.hasRoute<PlayerRoute>() == true
     val isOnboardingScreen = currentDestination?.hasRoute<OnboardingRoute>() == true
 
-    // Pressing system Back on Channels/Plan/Notes/Library returns to Home smoothly
+    // Pressing system Back on Channels/Plan/Library returns to Home smoothly
     BackHandler(enabled = isMainTabsRoute && selectedTab != TopTab.HOME) {
         selectedTab = TopTab.HOME
     }
@@ -333,17 +327,16 @@ private fun FocusDeckRoot(
     val topBarTitle = when (selectedTab) {
         TopTab.HOME -> "Lectrube"
         TopTab.CHANNELS -> "Channels"
-        TopTab.PLAN -> "Study Plan"
-        TopTab.NOTES -> "Notes"
+        TopTab.PLAN -> "Plan & Notes"
         TopTab.LIBRARY -> "Library & Progress"
     }
 
     val topBarSubtitle = if (selectedTab == TopTab.HOME) {
-        val topics = userPrefs.selectedTracks.take(2).joinToString(" · ")
+        val topics = selectedTracks.take(2).joinToString(" · ")
         if (topics.isNotBlank()) "$topics · Zero Shorts" else "Account-Free Study Feed"
     } else null
 
-    val profileInitial = userPrefs.selectedTracks.firstOrNull()?.firstOrNull()?.toString() ?: "F"
+    val profileInitial = selectedTracks.firstOrNull()?.firstOrNull()?.toString() ?: "F"
 
     fun openChannelDetail(channelUrl: String, name: String, avatarUrl: String, topicTag: String) {
         navController.navigate(
@@ -356,10 +349,9 @@ private fun FocusDeckRoot(
         )
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavRail = maxWidth >= 600.dp
+    val useNavRail = LocalConfiguration.current.screenWidthDp >= 600
 
-        Row(modifier = Modifier.fillMaxSize()) {
+    Row(modifier = Modifier.fillMaxSize()) {
             if (showChrome && useNavRail) {
                 NavigationRail(
                     modifier = Modifier.fillMaxHeight(),
@@ -384,6 +376,9 @@ private fun FocusDeckRoot(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                var bottomDockHeightPx by remember { mutableIntStateOf(0) }
+                val bottomDockPadding = with(LocalDensity.current) { bottomDockHeightPx.toDp() } + 16.dp
+
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (showChrome) {
                         FluxTopAppBar(
@@ -395,19 +390,20 @@ private fun FocusDeckRoot(
                         )
                     }
 
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        NavHost(
+                    val reduceMotion = LocalReduceMotion.current
+                    CompositionLocalProvider(LocalBottomDockPadding provides bottomDockPadding) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            NavHost(
                             navController = navController,
                             startDestination = MainTabsRoute,
-                            enterTransition = { fadeIn(animationSpec = tween(140)) },
-                            exitTransition = { fadeOut(animationSpec = tween(110)) },
-                            popEnterTransition = { fadeIn(animationSpec = tween(130)) },
-                            popExitTransition = { fadeOut(animationSpec = tween(120)) }
+                            enterTransition = { fadeIn(animationSpec = tween(if (reduceMotion) 0 else 140)) },
+                            exitTransition = { fadeOut(animationSpec = tween(if (reduceMotion) 0 else 110)) },
+                            popEnterTransition = { fadeIn(animationSpec = tween(if (reduceMotion) 0 else 130)) },
+                            popExitTransition = { fadeOut(animationSpec = tween(if (reduceMotion) 0 else 120)) }
                         ) {
                             composable<MainTabsRoute> {
-                                KeepAliveTabsHost(
+                                ActiveTabHost(
                                     selectedTab = selectedTab,
-                                    visitedTabs = visitedTabs,
                                     feedVm = feedVm,
                                     channelsVm = channelsVm,
                                     timetableVm = timetableVm,
@@ -458,6 +454,10 @@ private fun FocusDeckRoot(
                                     },
                                     onOpenChannel = { channelUrl, name, avatarUrl, topicTag ->
                                         openChannelDetail(channelUrl, name, avatarUrl, topicTag)
+                                    },
+                                    onExploreChannels = {
+                                        navController.popBackStack()
+                                        selectTopTab(TopTab.CHANNELS)
                                     }
                                 )
                             }
@@ -503,18 +503,26 @@ private fun FocusDeckRoot(
 
                             composable<PlayerRoute>(
                                 enterTransition = {
-                                    slideInVertically(animationSpec = tween(210)) { it / 4 } +
-                                        fadeIn(animationSpec = tween(160))
+                                    if (reduceMotion) {
+                                        fadeIn(animationSpec = tween(0))
+                                    } else {
+                                        slideInVertically(animationSpec = tween(210)) { it / 4 } +
+                                            fadeIn(animationSpec = tween(160))
+                                    }
                                 },
                                 exitTransition = {
-                                    fadeOut(animationSpec = tween(120))
+                                    fadeOut(animationSpec = tween(if (reduceMotion) 0 else 120))
                                 },
                                 popEnterTransition = {
-                                    fadeIn(animationSpec = tween(150))
+                                    fadeIn(animationSpec = tween(if (reduceMotion) 0 else 150))
                                 },
                                 popExitTransition = {
-                                    slideOutVertically(animationSpec = tween(190)) { it / 4 } +
-                                        fadeOut(animationSpec = tween(140))
+                                    if (reduceMotion) {
+                                        fadeOut(animationSpec = tween(0))
+                                    } else {
+                                        slideOutVertically(animationSpec = tween(190)) { it / 4 } +
+                                            fadeOut(animationSpec = tween(140))
+                                    }
                                 }
                             ) { backStackEntry ->
                                 val route = backStackEntry.toRoute<PlayerRoute>()
@@ -545,6 +553,7 @@ private fun FocusDeckRoot(
                                 )
                             }
                         }
+                        }
                     }
                 }
 
@@ -554,6 +563,7 @@ private fun FocusDeckRoot(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
+                            .onSizeChanged { bottomDockHeightPx = it.height }
                     ) {
                         if (!isPlayerScreen && !isOnboardingScreen) {
                             IsolatedMiniPlayerHost(
@@ -581,16 +591,14 @@ private fun FocusDeckRoot(
             }
         }
     }
-}
 
 /**
- * Keeps visited tab screens warm in memory (preserving scroll positions & LazyColumn layouts)
- * and only places/draws the active tab—delivering instant zero-lag nav bar switching.
+ * Renders only the active tab inside a [rememberSaveableStateHolder] so scroll positions and
+ * sub-tab selections are preserved with zero overlapping draw layers or background lag.
  */
 @Composable
-private fun KeepAliveTabsHost(
+private fun ActiveTabHost(
     selectedTab: TopTab,
-    visitedTabs: Set<TopTab>,
     feedVm: FeedViewModel,
     channelsVm: ChannelsViewModel,
     timetableVm: TimetableViewModel,
@@ -600,50 +608,30 @@ private fun KeepAliveTabsHost(
     onOpenSearch: () -> Unit,
     onOpenChannel: (channelUrl: String, name: String, avatarUrl: String, topicTag: String) -> Unit
 ) {
-    Box(modifier = Modifier.fillMaxSize()) {
-        TopTab.entries.forEach { tab ->
-            if (tab in visitedTabs) {
-                val isActive = tab == selectedTab
-                Layout(
-                    content = {
-                        when (tab) {
-                            TopTab.HOME -> FeedScreen(
-                                viewModel = feedVm,
-                                onOpenVideo = onOpenVideo,
-                                onOpenSearch = onOpenSearch,
-                                onOpenChannel = onOpenChannel
-                            )
-                            TopTab.CHANNELS -> ChannelsScreen(
-                                viewModel = channelsVm,
-                                onOpenVideo = onOpenVideo,
-                                onOpenChannel = onOpenChannel,
-                                onOpenSearch = onOpenSearch
-                            )
-                            TopTab.PLAN -> TimetableScreen(
-                                timetableViewModel = timetableVm
-                            )
-                            TopTab.NOTES -> NotesScreen(
-                                viewModel = notesVm,
-                                onJumpToVideoTimestamp = onOpenVideo
-                            )
-                            TopTab.LIBRARY -> ProgressScreen(
-                                viewModel = progressVm,
-                                onOpenVideo = onOpenVideo
-                            )
-                        }
-                    }
-                ) { measurables, constraints ->
-                    if (!isActive) {
-                        // Skip placing & hit-testing inactive tabs while keeping their composition & scroll state warm
-                        layout(constraints.maxWidth, constraints.maxHeight) {}
-                    } else {
-                        val placeables = measurables.map { it.measure(constraints) }
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            placeables.forEach { it.placeRelative(0, 0) }
-                        }
-                    }
-                }
-            }
+    val saveableStateHolder = rememberSaveableStateHolder()
+    saveableStateHolder.SaveableStateProvider(key = selectedTab) {
+        when (selectedTab) {
+            TopTab.HOME -> FeedScreen(
+                viewModel = feedVm,
+                onOpenVideo = onOpenVideo,
+                onOpenSearch = onOpenSearch,
+                onOpenChannel = onOpenChannel
+            )
+            TopTab.CHANNELS -> ChannelsScreen(
+                viewModel = channelsVm,
+                onOpenVideo = onOpenVideo,
+                onOpenChannel = onOpenChannel,
+                onOpenSearch = onOpenSearch
+            )
+            TopTab.PLAN -> TimetableScreen(
+                timetableViewModel = timetableVm,
+                notesViewModel = notesVm,
+                onJumpToVideoTimestamp = onOpenVideo
+            )
+            TopTab.LIBRARY -> ProgressScreen(
+                viewModel = progressVm,
+                onOpenVideo = onOpenVideo
+            )
         }
     }
 }

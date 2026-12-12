@@ -118,11 +118,13 @@ class LectureDownloadManager(
                         }
                     )
                 } else {
-                    // Pick MP4-compatible quality option so Android MediaMuxer can mux into MPEG-4 container
-                    val downloadableQualities = streams.qualityOptions.filter {
-                        (it.sourceType == StreamSourceType.PROGRESSIVE || it.sourceType == StreamSourceType.MERGING) &&
-                            it.mimeType.contains("mp4", ignoreCase = true)
-                    }
+                    // Pick hardware-compatible MP4 quality option (prefer H.264/avc1 over AV1) so MediaMuxer succeeds reliably
+                    val downloadableQualities = streams.qualityOptions
+                        .filter {
+                            (it.sourceType == StreamSourceType.PROGRESSIVE || it.sourceType == StreamSourceType.MERGING) &&
+                                it.mimeType.contains("mp4", ignoreCase = true)
+                        }
+                        .sortedByDescending { it.isHardwareSafe }
                     val targetOpt = when {
                         chosenQuality != null &&
                             (chosenQuality.sourceType == StreamSourceType.PROGRESSIVE || chosenQuality.sourceType == StreamSourceType.MERGING) &&

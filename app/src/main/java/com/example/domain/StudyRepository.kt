@@ -19,6 +19,7 @@ import com.example.data.local.entity.VideoNoteEntity
 import com.example.data.local.entity.WhitelistedChannelEntity
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
+import java.time.LocalTime
 
 data class StudyTrack(
     val id: String,
@@ -302,6 +303,42 @@ class StudyRepository(
         reminderScheduler.cancelBlockReminder(blockId)
     }
 
+    suspend fun scheduleLectureBlock(
+        title: String,
+        topicTag: String,
+        durationSeconds: Long,
+        dayOffset: Long = 0L
+    ): TimetableBlockEntity {
+        val targetEpochDay = LocalDate.now().toEpochDay() + dayOffset
+        val durationMinutes = ((durationSeconds + 59L) / 60L).toInt().coerceIn(20, 120)
+        val existingForDay = timetableDao.getAllBlocksSync()
+            .filter { it.dateEpochDay == targetEpochDay }
+        val nowTime = LocalTime.now()
+        val nowMinutes = if (dayOffset == 0L) {
+            nowTime.hour * 60 + nowTime.minute
+        } else {
+            9 * 60
+        }
+        val startMinute = computeNextStudySlotMinutes(
+            existingBlocks = existingForDay,
+            nowMinutesOfDay = nowMinutes,
+            blockDurationMinutes = durationMinutes
+        )
+        val cleanTitle = title.trim().ifBlank { "Study Lecture" }
+        val block = TimetableBlockEntity(
+            dateEpochDay = targetEpochDay,
+            title = cleanTitle,
+            category = StudyBlockCategory.VIDEO_LEARNING.name,
+            startMinuteOfDay = startMinute,
+            durationMinutes = durationMinutes,
+            isCompleted = false,
+            reminderEnabled = true,
+            topicTag = topicTag.ifBlank { "General" }
+        )
+        val savedId = saveOrUpdateBlock(block)
+        return block.copy(id = savedId)
+    }
+
     suspend fun logFocusSession(
         durationMinutes: Int,
         mode: String,
@@ -318,11 +355,14 @@ class StudyRepository(
         )
     }
 
-    suspend fun addChecklistTask(title: String, topicTag: String) {
-        val today = LocalDate.now().toEpochDay()
+    suspend fun addChecklistTask(
+        title: String,
+        topicTag: String,
+        dateEpochDay: Long = LocalDate.now().toEpochDay()
+    ) {
         checklistDao.insertTask(
             ChecklistTaskEntity(
-                dateEpochDay = today,
+                dateEpochDay = dateEpochDay,
                 title = title.trim(),
                 topicTag = topicTag
             )
@@ -339,6 +379,10 @@ class StudyRepository(
 
     suspend fun setThemeMode(mode: ThemeMode) {
         preferencesStore.setThemeMode(mode)
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        preferencesStore.setDynamicColor(enabled)
     }
 
     suspend fun setPomodoroConfig(workMinutes: Int, breakMinutes: Int) {
@@ -630,5 +674,37 @@ class StudyRepository(
             topicTag = "Routine"
         )
         return tasks.take(4)
+    }
+
+    companion object {
+        fun computeNextStudySlotMinutes(
+            existingBlocks: List<TimetableBlockEntity>,
+            nowMinutesOfDay: Int,
+            blockDurationMinutes: Int
+        ): Int {
+            val roundedNow = ((nowMinutesOfDay + 14) / 15) * 15
+            var candidate = roundedNow.coerceAtLeast(9 * 60)
+            val sorted = existingBlocks.sortedBy { it.startMinuteOfDay }
+            for (block in sorted) {
+                val blockEnd = block.startMinuteOfDay + block.durationMinutes
+                val candidateEnd = candidate + blockDurationMinutes
+                if (candidate < blockEnd && candidateEnd > block.startMinuteOfDay) {
+                    candidate = ((blockEnd + 14) / 15) * 15
+                }
+            }
+            return candidate.coerceIn(7 * 60, 22 * 60)
+        }
+
+        fun formatMinuteSlot(minuteOfDay: Int): String {
+            val h24 = (minuteOfDay / 60).coerceIn(0, 23)
+            val min = (minuteOfDay % 60).coerceIn(0, 59)
+            val amPm = if (h24 < 12) "AM" else "PM"
+            val h12 = when {
+                h24 == 0 -> 12
+                h24 > 12 -> h24 - 12
+                else -> h24
+            }
+            return String.format(java.util.Locale.US, "%d:%02d %s", h12, min, amPm)
+        }
     }
 }

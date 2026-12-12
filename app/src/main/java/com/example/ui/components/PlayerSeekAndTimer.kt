@@ -49,6 +49,7 @@ import com.example.data.extractor.SponsorSegment
 import com.example.data.extractor.VideoChapter
 import com.example.playback.PlaybackProgressState
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SponsorBlockAmber
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -102,7 +103,7 @@ fun ChapterMarkedSeekBar(
     val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
     val bufferColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
     val playedColor = MaterialTheme.colorScheme.primary
-    val sponsorColor = Color(0xFFF5A623).copy(alpha = 0.85f)
+    val sponsorColor = SponsorBlockAmber.copy(alpha = 0.85f)
     val notchColor = MaterialTheme.colorScheme.surface
 
     Column(

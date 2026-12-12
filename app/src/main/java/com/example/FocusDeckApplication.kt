@@ -21,6 +21,7 @@ import com.example.playback.PlaybackSessionManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.NewPipe
@@ -97,7 +98,11 @@ class FocusDeckApplication : Application(), ImageLoaderFactory {
                 if (prefs.dailyContinueWatchingNudgeEnabled) {
                     container.reminderScheduler.scheduleDailyContinueWatchingNudge(prefs.dailyNudgeHour)
                 }
-                if (prefs.autoCheckInstancesOnStartup) {
+                if (prefs.autoCheckInstancesOnStartup &&
+                    prefs.preferredBackend != com.example.data.local.PlaybackBackend.NEWPIPE &&
+                    prefs.preferredBackend != com.example.data.local.PlaybackBackend.EMBEDDED
+                ) {
+                    delay(3000L)
                     val (fastestPiped, fastestInvidious) =
                         container.youTubeRepository.benchmarkFastestInstances(forceRefresh = false)
                     if (!fastestPiped.isNullOrBlank()) {

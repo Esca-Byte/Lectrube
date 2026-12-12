@@ -6,9 +6,13 @@ import com.example.data.extractor.ExtractedPlaybackStreams
 import com.example.data.extractor.ProxyInstanceHealth
 import com.example.data.extractor.ReturnYouTubeDislikeService
 import com.example.data.extractor.ReturnYouTubeDislikeVotes
+import com.example.data.extractor.SearchDurationFilter
 import com.example.data.extractor.SearchFilterType
+import com.example.data.extractor.SearchSortOrder
+import com.example.data.extractor.SearchUploadDateFilter
 import com.example.data.extractor.SponsorBlockService
 import com.example.data.extractor.SponsorSegment
+import com.example.data.extractor.TranscriptCue
 import com.example.data.extractor.VideoCommentsPage
 import com.example.data.extractor.VideoQualityOption
 import com.example.data.extractor.YouTubeExtractorService
@@ -262,9 +266,22 @@ class YouTubeRepository(
 
     suspend fun searchYouTube(
         query: String,
-        filterType: SearchFilterType = SearchFilterType.ALL
+        filterType: SearchFilterType = SearchFilterType.ALL,
+        durationFilter: SearchDurationFilter = SearchDurationFilter.ANY,
+        uploadDateFilter: SearchUploadDateFilter = SearchUploadDateFilter.ANY,
+        sortOrder: SearchSortOrder = SearchSortOrder.RELEVANCE
     ): Result<List<YouTubeSearchResult>> {
-        return extractorService.searchYouTube(query, filterType)
+        return extractorService.searchYouTube(
+            query = query,
+            filterType = filterType,
+            durationFilter = durationFilter,
+            uploadDateFilter = uploadDateFilter,
+            sortOrder = sortOrder
+        )
+    }
+
+    suspend fun fetchTranscriptCues(subtitleUrl: String): Result<List<TranscriptCue>> {
+        return extractorService.fetchTranscriptCues(subtitleUrl)
     }
 
     suspend fun fetchTrendingForTopics(
@@ -272,6 +289,10 @@ class YouTubeRepository(
         preferredLanguage: String = "Both"
     ): Result<List<CachedVideoEntity>> {
         return extractorService.fetchTrendingForTopics(selectedTracks, preferredLanguage)
+    }
+
+    fun invalidateStreamCache(videoId: String) {
+        extractorService.invalidateStreamCache(videoId)
     }
 
     suspend fun extractPlaybackStreams(

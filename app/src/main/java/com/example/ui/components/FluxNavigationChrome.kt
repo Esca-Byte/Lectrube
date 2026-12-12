@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -48,6 +49,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.LocalReduceMotion
 
 data class FluxNavTab<T : Any>(
     val route: T,
@@ -127,7 +129,7 @@ fun FluxTopAppBar(
             ) {
                 Surface(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .testTag("top_bar_search_button")
                         .clickable(
@@ -150,7 +152,7 @@ fun FluxTopAppBar(
 
                 Surface(
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .testTag("top_bar_profile_settings_button")
                         .clickable(
@@ -195,31 +197,31 @@ fun <T : Any> FluxFloatingBottomBar(
     ) {
         Surface(
             modifier = Modifier
-                .widthIn(max = 520.dp)
-                .fillMaxWidth()
+                .wrapContentWidth()
+                .widthIn(max = 360.dp)
                 .testTag("flux_floating_nav_bar"),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
             tonalElevation = 0.dp,
-            shadowElevation = 3.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            shadowElevation = 0.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f))
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val reduceMotion = LocalReduceMotion.current
                 tabs.forEach { tab ->
                     val selected = isSelected(tab)
                     val containerColor by animateColorAsState(
                         targetValue = if (selected) {
-                            MaterialTheme.colorScheme.primaryContainer
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
                         } else {
                             Color.Transparent
                         },
-                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150, easing = FastOutSlowInEasing),
                         label = "nav_pill_bg_${tab.label}"
                     )
                     val contentColor by animateColorAsState(
@@ -228,14 +230,14 @@ fun <T : Any> FluxFloatingBottomBar(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         },
-                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
+                        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 150, easing = FastOutSlowInEasing),
                         label = "nav_pill_fg_${tab.label}"
                     )
 
                     Box(
                         modifier = Modifier
                             .height(48.dp)
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(CircleShape)
                             .background(containerColor)
                             .testTag(tab.testTag)
                             .clickable(
@@ -244,7 +246,7 @@ fun <T : Any> FluxFloatingBottomBar(
                                 role = Role.Tab,
                                 onClick = { onSelect(tab) }
                             )
-                            .padding(horizontal = if (selected) 14.dp else 12.dp),
+                            .padding(horizontal = if (selected) 12.dp else 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(
@@ -255,19 +257,27 @@ fun <T : Any> FluxFloatingBottomBar(
                                 imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                 contentDescription = tab.label,
                                 tint = contentColor,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(21.dp)
                             )
                             AnimatedVisibility(
                                 visible = selected,
-                                enter = expandHorizontally(
-                                    animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
-                                ) + fadeIn(animationSpec = tween(durationMillis = 130)),
-                                exit = shrinkHorizontally(
-                                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
-                                ) + fadeOut(animationSpec = tween(durationMillis = 100))
+                                enter = if (reduceMotion) {
+                                    fadeIn(animationSpec = tween(0))
+                                } else {
+                                    expandHorizontally(
+                                        animationSpec = tween(durationMillis = 170, easing = FastOutSlowInEasing)
+                                    ) + fadeIn(animationSpec = tween(durationMillis = 130))
+                                },
+                                exit = if (reduceMotion) {
+                                    fadeOut(animationSpec = tween(0))
+                                } else {
+                                    shrinkHorizontally(
+                                        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+                                    ) + fadeOut(animationSpec = tween(durationMillis = 100))
+                                }
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = tab.label,
                                         style = MaterialTheme.typography.labelLarge.copy(

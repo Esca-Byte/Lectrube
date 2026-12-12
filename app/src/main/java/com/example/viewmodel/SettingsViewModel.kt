@@ -79,6 +79,10 @@ class SettingsViewModel(
         viewModelScope.launch { studyRepository.setThemeMode(mode) }
     }
 
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { studyRepository.setDynamicColor(enabled) }
+    }
+
     fun setPlaybackBackend(backend: PlaybackBackend) {
         viewModelScope.launch { studyRepository.setPlaybackBackend(backend) }
     }

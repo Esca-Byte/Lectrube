@@ -63,6 +63,7 @@ import com.example.domain.StudyTracksCatalog
 import com.example.ui.components.StudioPill
 import com.example.ui.components.StudioSectionLabel
 import com.example.ui.components.WrapChipRow
+import com.example.ui.theme.LocalReduceMotion
 import com.example.viewmodel.OnboardingUiState
 import com.example.viewmodel.OnboardingViewModel
 
@@ -251,14 +252,19 @@ fun OnboardingScreen(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
+                val reduceMotion = LocalReduceMotion.current
                 AnimatedContent(
                     targetState = state.currentStep,
                     transitionSpec = {
-                        val forward = targetState > initialState
-                        (slideInHorizontally(tween(220)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(200)))
-                            .togetherWith(
-                                slideOutHorizontally(tween(180)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(160))
-                            )
+                        if (reduceMotion) {
+                            fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                        } else {
+                            val forward = targetState > initialState
+                            (slideInHorizontally(tween(220)) { if (forward) it / 4 else -it / 4 } + fadeIn(tween(200)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(180)) { if (forward) -it / 4 else it / 4 } + fadeOut(tween(160))
+                                )
+                        }
                     },
                     label = "onboardingStep",
                     modifier = Modifier

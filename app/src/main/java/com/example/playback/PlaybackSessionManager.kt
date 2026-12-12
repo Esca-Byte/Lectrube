@@ -19,6 +19,7 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -147,6 +148,11 @@ class PlaybackSessionManager(
     private var lastPersistedPositionMs: Long = -1L
     private val skippedSegmentIds = mutableSetOf<String>()
     private var liveReloadAttempted: Boolean = false
+    private val failedSourceKeys = mutableSetOf<String>()
+    private var skipMergedSubtitlesForSession: Boolean = false
+    private var streamRefreshAttempted: Boolean = false
+    private var audioFallbackAttempted: Boolean = false
+    private var audioFallbackActive: Boolean = false
 
     init {
         scope.launch {
@@ -182,7 +188,7 @@ class PlaybackSessionManager(
         val trackSelector = DefaultTrackSelector(appContext).apply {
             setParameters(
                 buildUponParameters()
-                    .setTunnelingEnabled(true)
+                    .setTunnelingEnabled(false)
                     .setAllowVideoMixedMimeTypeAdaptiveness(true)
                     .setAllowAudioMixedMimeTypeAdaptiveness(true)
             )
@@ -218,6 +224,8 @@ class PlaybackSessionManager(
                             startProgressTicker()
                             ensureMediaServiceStarted()
                             applyVolumeBoost(_sessionState.value.volumeBoostEnabled)
+                        } else {
+                            persistCurrentPositionNow()
                         }
                     }
 
@@ -271,17 +279,71 @@ class PlaybackSessionManager(
                             return
                         }
 
-                        // If current quality failed on Merging/DASH, try progressive 360p stream before WebView fallback
+                        failedSourceKeys += currentSourceKey(session)
                         val ready = session.engineMode as? EngineMode.Media3Ready
-                        val fallbackProgressive = ready?.streams?.qualityOptions?.firstOrNull {
-                            it.isMuxed && it.sourceType == StreamSourceType.PROGRESSIVE && it.label != session.selectedQualityLabel
+
+                        // Tiered Media3 recovery: Progressive -> Hardware-safe H.264 <=720p -> HLS -> DASH
+                        if (ready != null && !session.isAudioOnly) {
+                            val nextOption = findRecoveryQuality(ready.streams.qualityOptions)
+                            if (nextOption != null) {
+                                selectQuality(nextOption, isRecovery = true)
+                                return
+                            }
+
+                            // Retry safest stream without MergingMediaSource subtitle sidecars if timedtext failed
+                            if (!skipMergedSubtitlesForSession && ready.streams.subtitleTracks.isNotEmpty()) {
+                                skipMergedSubtitlesForSession = true
+                                val safest = findSafestStreamOption(ready.streams.qualityOptions)
+                                if (safest != null) {
+                                    selectQuality(safest, isRecovery = true)
+                                    return
+                                }
+                            }
                         }
-                        if (fallbackProgressive != null) {
-                            selectQuality(fallbackProgressive)
+
+                        // Refresh stream URLs once (bypass cache) if URL expired or 403/410 hit mid-stream
+                        if (!streamRefreshAttempted && ready != null && !session.isOfflineLocalPlayback) {
+                            streamRefreshAttempted = true
+                            val resumeSec = (currentPosition.coerceAtLeast(0L) / 1000L)
+                            youTubeRepository.invalidateStreamCache(vid)
+                            openVideoInternal(
+                                videoId = vid,
+                                initialSeekSeconds = resumeSec,
+                                forceReload = true,
+                                overrideBackend = null,
+                                preserveRecoveryState = true
+                            )
                             return
                         }
 
-                        switchToIFrameFallback(error.localizedMessage ?: "Direct stream error")
+                        // Final Media3 tier: Audio-only M4A keeps native speed, background play & notes intact
+                        if (!audioFallbackAttempted &&
+                            ready != null &&
+                            !session.isAudioOnly &&
+                            !ready.streams.audioOnlyUrl.isNullOrBlank()
+                        ) {
+                            audioFallbackAttempted = true
+                            audioFallbackActive = true
+                            val currentPos = currentPosition.coerceAtLeast(0L)
+                            _sessionState.update {
+                                it.copy(
+                                    isAudioOnly = true,
+                                    activeBackendLabel = "Audio Recovery · ${ready.streams.activeBackendLabel}"
+                                )
+                            }
+                            prepareMedia3Source(
+                                streams = ready.streams,
+                                qualityUrl = ready.streams.videoUrl,
+                                audioUrl = ready.streams.audioUrl,
+                                sourceType = ready.streams.sourceType,
+                                audioOnly = true,
+                                seekPositionMs = currentPos,
+                                autoPlay = true
+                            )
+                            return
+                        }
+
+                        switchToIFrameFallback(formatPlaybackError(error))
                     }
                 })
                 exoPlayer = this
@@ -293,6 +355,25 @@ class PlaybackSessionManager(
         initialSeekSeconds: Long = 0L,
         forceReload: Boolean = false,
         overrideBackend: PlaybackBackend? = null
+    ) {
+        if (forceReload && videoId.isNotBlank()) {
+            youTubeRepository.invalidateStreamCache(videoId)
+        }
+        openVideoInternal(
+            videoId = videoId,
+            initialSeekSeconds = initialSeekSeconds,
+            forceReload = forceReload,
+            overrideBackend = overrideBackend,
+            preserveRecoveryState = false
+        )
+    }
+
+    private fun openVideoInternal(
+        videoId: String,
+        initialSeekSeconds: Long = 0L,
+        forceReload: Boolean = false,
+        overrideBackend: PlaybackBackend? = null,
+        preserveRecoveryState: Boolean = false
     ) {
         if (videoId.isBlank()) return
         val current = _sessionState.value
@@ -309,6 +390,16 @@ class PlaybackSessionManager(
         skippedSegmentIds.clear()
         lastPersistedPositionMs = -1L
         liveReloadAttempted = false
+        if (!preserveRecoveryState) {
+            failedSourceKeys.clear()
+            skipMergedSubtitlesForSession = false
+            streamRefreshAttempted = false
+            audioFallbackAttempted = false
+            if (audioFallbackActive) {
+                audioFallbackActive = false
+                _sessionState.update { it.copy(isAudioOnly = false) }
+            }
+        }
 
         val initialPosMs = (initialSeekSeconds.coerceAtLeast(0L)) * 1000L
         _progressState.value = PlaybackProgressState(positionMs = initialPosMs)
@@ -500,7 +591,7 @@ class PlaybackSessionManager(
                 exoPlayer?.clearMediaItems()
                 _sessionState.update {
                     it.copy(
-                        engineMode = EngineMode.IFrameFallback(videoId, err.message),
+                        engineMode = EngineMode.IFrameFallback(videoId, formatExtractionError(err)),
                         activeBackendLabel = "Embedded Web",
                         isBuffering = false
                     )
@@ -553,7 +644,7 @@ class PlaybackSessionManager(
             ?: pickBestSubtitle(streams.subtitleTracks)?.languageCode
 
         // Attach active subtitle track + top English fallback using SingleSampleMediaSource (Progressive/DASH/HLS ignore subtitleConfigurations otherwise!)
-        val subsToAttach = if (!audioOnly && streams.subtitleTracks.isNotEmpty()) {
+        val subsToAttach = if (!audioOnly && !skipMergedSubtitlesForSession && streams.subtitleTracks.isNotEmpty()) {
             buildList {
                 selectedLang?.let { lang ->
                     streams.subtitleTracks.firstOrNull { it.languageCode.equals(lang, ignoreCase = true) }?.let { add(it) }
@@ -688,8 +779,11 @@ class PlaybackSessionManager(
         startProgressTicker()
     }
 
-    fun selectQuality(option: VideoQualityOption) {
+    fun selectQuality(option: VideoQualityOption, isRecovery: Boolean = false) {
         val ready = _sessionState.value.engineMode as? EngineMode.Media3Ready ?: return
+        if (!isRecovery) {
+            audioFallbackAttempted = false
+        }
         val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _progressState.value.positionMs
         val wasPlaying = exoPlayer?.playWhenReady ?: true
         val activeAudioUrl = ready.streams.audioTrackOptions
@@ -807,6 +901,7 @@ class PlaybackSessionManager(
     }
 
     fun toggleAudioOnlyMode() {
+        audioFallbackActive = false
         val nextAudioOnly = !_sessionState.value.isAudioOnly
         _sessionState.update { it.copy(isAudioOnly = nextAudioOnly) }
         val ready = _sessionState.value.engineMode as? EngineMode.Media3Ready ?: return
@@ -1234,11 +1329,84 @@ class PlaybackSessionManager(
     private fun maybePersistWatchPosition(positionMs: Long) {
         val videoId = _sessionState.value.videoId
         if (videoId.isBlank() || _sessionState.value.isLiveStream) return
-        if (positionMs > 5000L && kotlin.math.abs(positionMs - lastPersistedPositionMs) >= 6000L) {
+        if (positionMs > 5000L && kotlin.math.abs(positionMs - lastPersistedPositionMs) >= 20_000L) {
             lastPersistedPositionMs = positionMs
             scope.launch {
                 youTubeRepository.updateWatchPosition(videoId, positionMs)
             }
+        }
+    }
+
+    private fun currentSourceKey(session: ActivePlaybackSession): String =
+        "${session.selectedQualityLabel}|subs=${!skipMergedSubtitlesForSession}|audio=${session.isAudioOnly}"
+
+    private fun optionKey(option: VideoQualityOption, includeSubs: Boolean = !skipMergedSubtitlesForSession): String =
+        "${option.label}|subs=$includeSubs|audio=false"
+
+    private fun findRecoveryQuality(options: List<VideoQualityOption>): VideoQualityOption? {
+        val progressive = options
+            .filter { it.isMuxed && it.sourceType == StreamSourceType.PROGRESSIVE && optionKey(it) !in failedSourceKeys }
+            .sortedByDescending { it.height }
+        progressive.firstOrNull { it.height <= 720 }?.let { return it }
+        progressive.firstOrNull()?.let { return it }
+
+        val safeMerging = options
+            .filter {
+                it.sourceType == StreamSourceType.MERGING &&
+                    it.isHardwareSafe &&
+                    it.height <= 720 &&
+                    it.fps <= 30 &&
+                    optionKey(it) !in failedSourceKeys
+            }
+            .sortedByDescending { it.height }
+        if (safeMerging.isNotEmpty()) return safeMerging.first()
+
+        options.firstOrNull { it.sourceType == StreamSourceType.HLS && optionKey(it) !in failedSourceKeys }
+            ?.let { return it }
+        options.firstOrNull { it.sourceType == StreamSourceType.DASH && optionKey(it) !in failedSourceKeys }
+            ?.let { return it }
+        return null
+    }
+
+    private fun findSafestStreamOption(options: List<VideoQualityOption>): VideoQualityOption? {
+        return options.firstOrNull { it.sourceType == StreamSourceType.HLS && optionKey(it, false) !in failedSourceKeys }
+            ?: options.firstOrNull { it.isMuxed && it.sourceType == StreamSourceType.PROGRESSIVE && optionKey(it, false) !in failedSourceKeys }
+            ?: options.firstOrNull { it.sourceType == StreamSourceType.MERGING && it.isHardwareSafe && it.height <= 720 && optionKey(it, false) !in failedSourceKeys }
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun formatPlaybackError(error: PlaybackException): String {
+        var cause: Throwable? = error
+        while (cause != null) {
+            if (cause is HttpDataSource.InvalidResponseCodeException) {
+                return when (cause.responseCode) {
+                    403 -> "Stream HTTP 403 Forbidden"
+                    404, 410 -> "Stream URL expired (HTTP ${cause.responseCode})"
+                    429 -> "Rate limited by YouTube (HTTP 429)"
+                    else -> "Stream HTTP ${cause.responseCode}"
+                }
+            }
+            cause = cause.cause
+        }
+        val name = error.errorCodeName
+        return when {
+            name.contains("DECODER", ignoreCase = true) || name.contains("DECODING", ignoreCase = true) ->
+                "Device decoder failed for this video stream"
+            name.contains("IO_NETWORK", ignoreCase = true) || name.contains("TIMEOUT", ignoreCase = true) ->
+                "Network connection failed while streaming"
+            else -> error.localizedMessage ?: "Direct stream error"
+        }
+    }
+
+    private fun formatExtractionError(err: Throwable): String {
+        val msg = err.message.orEmpty()
+        return when {
+            msg.contains("Sign in", ignoreCase = true) || msg.contains("bot", ignoreCase = true) ->
+                "YouTube bot check on current network (optional sign-in available)"
+            msg.contains("429", ignoreCase = true) ->
+                "YouTube rate limit (HTTP 429)"
+            msg.isNotBlank() -> msg.take(120)
+            else -> "Direct extraction unavailable"
         }
     }
 

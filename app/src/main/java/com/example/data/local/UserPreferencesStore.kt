@@ -63,6 +63,7 @@ data class UserPreferences(
     val dailyStudyHours: Int = 4,
     val preferredStudyTime: String = "Morning",
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = false,
     val pomodoroWorkMinutes: Int = 25,
     val pomodoroBreakMinutes: Int = 5,
     val selectedAmbientSound: AmbientSound = AmbientSound.SILENT,
@@ -99,6 +100,7 @@ class UserPreferencesStore(private val context: Context) {
         val DAILY_STUDY_HOURS = intPreferencesKey("daily_study_hours")
         val PREFERRED_STUDY_TIME = stringPreferencesKey("preferred_study_time")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val POMODORO_WORK_MINS = intPreferencesKey("pomodoro_work_mins")
         val POMODORO_BREAK_MINS = intPreferencesKey("pomodoro_break_mins")
         val AMBIENT_SOUND = stringPreferencesKey("ambient_sound")
@@ -133,6 +135,7 @@ class UserPreferencesStore(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE]?.let { name ->
                 ThemeMode.entries.find { it.name == name }
             } ?: ThemeMode.SYSTEM,
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             pomodoroWorkMinutes = prefs[Keys.POMODORO_WORK_MINS] ?: 25,
             pomodoroBreakMinutes = prefs[Keys.POMODORO_BREAK_MINS] ?: 5,
             selectedAmbientSound = prefs[Keys.AMBIENT_SOUND]?.let { name ->
@@ -185,6 +188,12 @@ class UserPreferencesStore(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = mode.name
+        }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DYNAMIC_COLOR] = enabled
         }
     }
 

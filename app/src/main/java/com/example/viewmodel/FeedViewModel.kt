@@ -15,9 +15,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -28,20 +30,14 @@ data class FeedLectureItem(
 )
 
 data class FeedUiState(
-    val channels: List<WhitelistedChannelEntity> = emptyList(),
     val verticalFeedItems: List<FeedLectureItem> = emptyList(),
     val latestResumeVideo: CachedVideoEntity? = null,
-    val queuedVideos: List<CachedVideoEntity> = emptyList(),
-    val playlists: List<CachedPlaylistEntity> = emptyList(),
     val selectedChip: String = "All",
-    val availableChips: List<String> = listOf("All", "Trending", "Queue", "Playlists"),
+    val availableChips: List<String> = listOf("All", "Trending"),
     val selectedTopicsLabel: String = "",
     val isSyncing: Boolean = false,
     val isTrendingLoading: Boolean = false,
-    val syncStatusMessage: String? = null,
-    val activePlaylist: CachedPlaylistEntity? = null,
-    val activePlaylistVideos: List<CachedVideoEntity> = emptyList(),
-    val isPlaylistLoading: Boolean = false
+    val syncStatusMessage: String? = null
 )
 
 class FeedViewModel(
@@ -53,13 +49,10 @@ class FeedViewModel(
         val selectedChip: String = "All",
         val isSyncing: Boolean = false,
         val isTrendingLoading: Boolean = false,
-        val syncStatusMessage: String? = null,
-        val activePlaylist: CachedPlaylistEntity? = null,
-        val isPlaylistLoading: Boolean = false
+        val syncStatusMessage: String? = null
     )
 
     private val controls = MutableStateFlow(LocalControls())
-    private val activePlaylistVideos = MutableStateFlow<List<CachedVideoEntity>>(emptyList())
     private val rawTrendingVideos = MutableStateFlow<List<CachedVideoEntity>>(emptyList())
 
     init {
@@ -85,11 +78,9 @@ class FeedViewModel(
         youTubeRepository.feedVideos,
         youTubeRepository.continueWatchingVideos,
         youTubeRepository.queuedVideos,
-        youTubeRepository.playlists,
         controls,
-        activePlaylistVideos,
         rawTrendingVideos,
-        studyRepository.preferencesFlow
+        studyRepository.preferencesFlow.map { it.selectedTracks }.distinctUntilChanged()
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val channels = values[0] as List<WhitelistedChannelEntity>
@@ -99,22 +90,19 @@ class FeedViewModel(
         val continueWatching = values[2] as List<CachedVideoEntity>
         @Suppress("UNCHECKED_CAST")
         val queuedVideos = values[3] as List<CachedVideoEntity>
+        val ctrl = values[4] as LocalControls
         @Suppress("UNCHECKED_CAST")
-        val allPlaylists = values[4] as List<CachedPlaylistEntity>
-        val ctrl = values[5] as LocalControls
+        val trendingRaw = values[5] as List<CachedVideoEntity>
         @Suppress("UNCHECKED_CAST")
-        val playlistVids = values[6] as List<CachedVideoEntity>
-        @Suppress("UNCHECKED_CAST")
-        val trendingRaw = values[7] as List<CachedVideoEntity>
-        val prefs = values[8] as UserPreferences
+        val selectedTracks = values[6] as Set<String>
 
         val userTrackChips = StudyTracksCatalog.allTracks
-            .filter { it.id in prefs.selectedTracks }
+            .filter { it.id in selectedTracks }
             .map { it.shortChip }
         val dynamicTopics = (userTrackChips + channels.map { it.topicTag } + allVideos.map { it.topicTag })
             .filter { it.isNotBlank() && it != "General" }
             .distinct()
-        val chips = (listOf("All", "Trending", "Queue", "Playlists") + dynamicTopics).distinct()
+        val chips = (listOf("All", "Trending") + dynamicTopics).distinct()
 
         val queuedIds = queuedVideos.map { it.videoId }.toSet()
         val trendingEnriched = trendingRaw.map { vid ->
@@ -124,7 +112,6 @@ class FeedViewModel(
         // Build one unified, pure vertical YouTube-style feed list (zero horizontal video carousels)
         val verticalItems: List<FeedLectureItem> = when (ctrl.selectedChip) {
             "Trending" -> trendingEnriched.map { FeedLectureItem(it, isTrendingDiscovery = true) }
-            "Queue", "Playlists" -> emptyList()
             "All" -> {
                 val creatorItems = allVideos.map { FeedLectureItem(it, isTrendingDiscovery = false) }
                 val existingIds = allVideos.map { it.videoId }.toHashSet()
@@ -161,24 +148,18 @@ class FeedViewModel(
         }
 
         FeedUiState(
-            channels = channels,
             verticalFeedItems = verticalItems,
             latestResumeVideo = continueWatching.firstOrNull(),
-            queuedVideos = queuedVideos,
-            playlists = allPlaylists,
             selectedChip = ctrl.selectedChip,
             availableChips = chips,
             selectedTopicsLabel = userTrackChips.take(3).joinToString(" · "),
             isSyncing = ctrl.isSyncing,
             isTrendingLoading = ctrl.isTrendingLoading,
-            syncStatusMessage = ctrl.syncStatusMessage,
-            activePlaylist = ctrl.activePlaylist,
-            activePlaylistVideos = playlistVids,
-            isPlaylistLoading = ctrl.isPlaylistLoading
+            syncStatusMessage = ctrl.syncStatusMessage
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(30_000),
+        started = SharingStarted.WhileSubscribed(5_000),
         initialValue = FeedUiState()
     )
 
@@ -252,49 +233,23 @@ class FeedViewModel(
         }
     }
 
-    fun toggleVideoQueue(video: CachedVideoEntity) {
+    fun addToStudyPlan(video: CachedVideoEntity) {
         viewModelScope.launch {
-            youTubeRepository.toggleVideoQueued(video.videoId, video.isQueued)
+            val block = studyRepository.scheduleLectureBlock(
+                title = video.title,
+                topicTag = video.topicTag,
+                durationSeconds = video.durationSeconds,
+                dayOffset = 0L
+            )
+            val timeStr = StudyRepository.formatMinuteSlot(block.startMinuteOfDay)
             controls.update {
-                it.copy(
-                    syncStatusMessage = if (video.isQueued) {
-                        "Removed from Study Queue."
-                    } else {
-                        "Added to Study Queue."
-                    }
-                )
+                it.copy(syncStatusMessage = "Added to Today's Plan at $timeStr (${block.durationMinutes}m).")
             }
         }
     }
 
     fun dismissSyncMessage() {
         controls.update { it.copy(syncStatusMessage = null) }
-    }
-
-    fun clearCompletedFromQueue() {
-        viewModelScope.launch {
-            youTubeRepository.clearCompletedFromQueue()
-        }
-    }
-
-    fun openPlaylist(playlist: CachedPlaylistEntity) {
-        controls.update { it.copy(activePlaylist = playlist, isPlaylistLoading = true) }
-        viewModelScope.launch {
-            youTubeRepository.syncPlaylistVideos(playlist.playlistUrl, playlist.topicTag)
-            controls.update { it.copy(isPlaylistLoading = false) }
-        }
-        viewModelScope.launch {
-            youTubeRepository.observePlaylistVideos(playlist.playlistUrl).collect { videos ->
-                if (controls.value.activePlaylist?.playlistUrl == playlist.playlistUrl) {
-                    activePlaylistVideos.value = videos
-                }
-            }
-        }
-    }
-
-    fun closePlaylist() {
-        controls.update { it.copy(activePlaylist = null, isPlaylistLoading = false) }
-        activePlaylistVideos.value = emptyList()
     }
 
     class Factory(

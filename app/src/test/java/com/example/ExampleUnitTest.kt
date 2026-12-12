@@ -1,9 +1,15 @@
 package com.example
 
 import com.example.data.extractor.DownloaderImpl
+import com.example.data.extractor.SearchDurationFilter
+import com.example.data.extractor.SearchSortOrder
+import com.example.data.extractor.SearchUploadDateFilter
 import com.example.data.extractor.SponsorBlockService
 import com.example.data.extractor.YouTubeDeepLinkTarget
 import com.example.data.extractor.YouTubeExtractorService
+import com.example.data.extractor.YouTubeSearchResult
+import com.example.data.local.entity.TimetableBlockEntity
+import com.example.domain.StudyRepository
 import com.example.domain.StudyTracksCatalog
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.components.formatMinuteOfDay
@@ -162,5 +168,142 @@ class ExampleUnitTest {
         assertEquals("1.5K views", YouTubeExtractorService.formatCompactCount(1500L, "views"))
         assertEquals("2.4M", YouTubeExtractorService.formatCompactCount(2_400_000L))
         assertEquals("", YouTubeExtractorService.formatCompactCount(-1L))
+    }
+
+    @Test
+    fun parseWebVttTranscript_parsesTimestampsStripsTagsAndDeduplicates() {
+        val sampleVtt = """
+            WEBVTT
+            Kind: captions
+            Language: en
+
+            00:00:02.100 --> 00:00:05.800 align:start position:0%
+            <c.colorE5E5E5>Hello &amp; welcome to</c> <b>Dijkstra&#39;s</b> algorithm
+
+            2
+            00:05.800 --> 00:08.400
+            Hello & welcome to Dijkstra's algorithm
+
+            01:02:10.000 --> 01:02:14.250
+            Now let us trace the priority queue
+        """.trimIndent()
+
+        val cues = YouTubeExtractorService.parseWebVttTranscript(sampleVtt)
+        assertEquals(2, cues.size)
+        assertEquals(0, cues[0].index)
+        assertEquals(2L, cues[0].startSeconds)
+        assertEquals(5L, cues[0].endSeconds)
+        assertEquals("Hello & welcome to Dijkstra's algorithm", cues[0].text)
+
+        assertEquals(1, cues[1].index)
+        assertEquals(3730L, cues[1].startSeconds)
+        assertEquals(3734L, cues[1].endSeconds)
+        assertEquals("Now let us trace the priority queue", cues[1].text)
+    }
+
+    @Test
+    fun applySearchFiltersAndSort_filtersDurationDateAndSortsByViewsAndDate() {
+        val vShortRecent = YouTubeSearchResult.VideoResult(
+            videoId = "v1",
+            videoUrl = "https://www.youtube.com/watch?v=v1",
+            title = "Short Intro",
+            channelName = "Edu",
+            channelUrl = "",
+            thumbnailUrl = "",
+            durationSeconds = 300L,
+            uploadDateText = "2 days ago",
+            viewCountText = "12K views"
+        )
+        val vMedPopular = YouTubeSearchResult.VideoResult(
+            videoId = "v2",
+            videoUrl = "https://www.youtube.com/watch?v=v2",
+            title = "Graphs Deep Dive",
+            channelName = "Edu",
+            channelUrl = "",
+            thumbnailUrl = "",
+            durationSeconds = 1800L,
+            uploadDateText = "2 months ago",
+            viewCountText = "1.5M views"
+        )
+        val vLongOld = YouTubeSearchResult.VideoResult(
+            videoId = "v3",
+            videoUrl = "https://www.youtube.com/watch?v=v3",
+            title = "Full Course",
+            channelName = "Edu",
+            channelUrl = "",
+            thumbnailUrl = "",
+            durationSeconds = 4200L,
+            uploadDateText = "1 year ago",
+            viewCountText = "450K views"
+        )
+        val channel = YouTubeSearchResult.ChannelResult(
+            channelUrl = "https://www.youtube.com/@edu",
+            name = "Edu Channel",
+            avatarUrl = "",
+            subscriberCount = 1_000_000L,
+            description = ""
+        )
+        val raw = listOf(vShortRecent, vMedPopular, vLongOld, channel)
+
+        val longOnly = YouTubeExtractorService.applySearchFiltersAndSort(
+            results = raw,
+            durationFilter = SearchDurationFilter.LONG_OVER_45M,
+            uploadDateFilter = SearchUploadDateFilter.ANY,
+            sortOrder = SearchSortOrder.RELEVANCE
+        )
+        assertEquals(listOf(vLongOld, channel), longOnly)
+
+        val thisWeekOnly = YouTubeExtractorService.applySearchFiltersAndSort(
+            results = raw,
+            durationFilter = SearchDurationFilter.ANY,
+            uploadDateFilter = SearchUploadDateFilter.THIS_WEEK,
+            sortOrder = SearchSortOrder.RELEVANCE
+        )
+        assertEquals(listOf(vShortRecent, channel), thisWeekOnly)
+
+        val sortedByViews = YouTubeExtractorService.applySearchFiltersAndSort(
+            results = raw,
+            durationFilter = SearchDurationFilter.ANY,
+            uploadDateFilter = SearchUploadDateFilter.ANY,
+            sortOrder = SearchSortOrder.VIEW_COUNT
+        )
+        assertEquals(listOf(vMedPopular, vLongOld, vShortRecent, channel), sortedByViews)
+
+        val sortedByDate = YouTubeExtractorService.applySearchFiltersAndSort(
+            results = raw,
+            durationFilter = SearchDurationFilter.ANY,
+            uploadDateFilter = SearchUploadDateFilter.ANY,
+            sortOrder = SearchSortOrder.UPLOAD_DATE
+        )
+        assertEquals(listOf(vShortRecent, vMedPopular, vLongOld, channel), sortedByDate)
+    }
+
+    @Test
+    fun computeNextStudySlotMinutes_avoidsOverlapsAndFormatsSlot() {
+        val existing = listOf(
+            TimetableBlockEntity(
+                id = 1L,
+                dateEpochDay = 100L,
+                title = "Morning DSA",
+                startMinuteOfDay = 10 * 60, // 10:00 AM - 11:00 AM
+                durationMinutes = 60
+            ),
+            TimetableBlockEntity(
+                id = 2L,
+                dateEpochDay = 100L,
+                title = "OS Revision",
+                startMinuteOfDay = 11 * 60, // 11:00 AM - 11:40 AM
+                durationMinutes = 40
+            )
+        )
+        // Starting near 9:48 AM for a 45m lecture overlaps 10:00-11:40, so next open 15-min slot is 11:45 AM
+        val picked = StudyRepository.computeNextStudySlotMinutes(
+            existingBlocks = existing,
+            nowMinutesOfDay = 9 * 60 + 48,
+            blockDurationMinutes = 45
+        )
+        assertEquals(11 * 60 + 45, picked)
+        assertEquals("11:45 AM", StudyRepository.formatMinuteSlot(picked))
+        assertEquals("5:05 PM", StudyRepository.formatMinuteSlot(17 * 60 + 5))
     }
 }

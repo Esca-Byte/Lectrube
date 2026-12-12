@@ -3,10 +3,12 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -46,6 +48,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.example.playback.ActivePlaybackSession
 import com.example.playback.PlaybackProgressState
+import com.example.ui.theme.AudioCoverOverlayLow
+import com.example.ui.theme.LocalReduceMotion
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
@@ -58,16 +62,25 @@ fun MiniPlayerBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reduceMotion = LocalReduceMotion.current
     AnimatedVisibility(
         visible = visible && session.hasActiveVideo,
-        enter = slideInVertically(
-            initialOffsetY = { it },
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-        ) + fadeIn(),
-        exit = slideOutVertically(
-            targetOffsetY = { it },
-            animationSpec = spring(stiffness = Spring.StiffnessMedium)
-        ) + fadeOut(),
+        enter = if (reduceMotion) {
+            fadeIn(animationSpec = tween(0))
+        } else {
+            slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+            ) + fadeIn()
+        },
+        exit = if (reduceMotion) {
+            fadeOut(animationSpec = tween(0))
+        } else {
+            slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = spring(stiffness = Spring.StiffnessMedium)
+            ) + fadeOut()
+        },
         modifier = modifier
     ) {
         Surface(
@@ -79,7 +92,8 @@ fun MiniPlayerBar(
                 .clickable(onClick = onExpand),
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 2.dp
+            tonalElevation = 2.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 IsolatedMiniProgressLine(progressFlow = progressFlow)
@@ -111,7 +125,7 @@ fun MiniPlayerBar(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0x88121110)),
+                                    .background(AudioCoverOverlayLow),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -151,29 +165,34 @@ fun MiniPlayerBar(
                         )
                     }
 
-                    Surface(
+                    Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .testTag("mini_player_play_pause")
                             .clickable(onClick = onTogglePlayPause),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.onBackground
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (session.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                contentDescription = if (session.isPlaying) "Pause" else "Play",
-                                tint = MaterialTheme.colorScheme.background,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        Surface(
+                            modifier = Modifier.size(38.dp),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.onBackground
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (session.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (session.isPlaying) "Pause" else "Play",
+                                    tint = MaterialTheme.colorScheme.background,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
 
                     IconButton(
                         onClick = onClose,
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(48.dp)
                             .testTag("mini_player_close")
                     ) {
                         Icon(

@@ -18,21 +18,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -41,21 +37,16 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,28 +59,32 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.example.data.local.entity.CachedPlaylistEntity
 import com.example.data.local.entity.CachedVideoEntity
 import com.example.data.local.entity.DownloadStatus
 import com.example.data.local.entity.DownloadedLectureEntity
+import com.example.ui.components.DismissibleStatusBanner
 import com.example.ui.components.EmptyStateCard
-import com.example.ui.components.StudioCheckCircle
+import com.example.ui.components.PlaylistLecturesBottomSheet
 import com.example.ui.components.StudioPill
 import com.example.ui.components.StudioSectionLabel
 import com.example.ui.components.WrapChipRow
 import com.example.ui.components.formatDurationSeconds
 import com.example.ui.components.formatTimestampSeconds
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalBottomDockPadding
+import com.example.ui.theme.MediaHudBackdrop
+import com.example.ui.theme.MediaTrackScrim
 import com.example.viewmodel.DailyActivityBar
 import com.example.viewmodel.HeatmapDayCell
 import com.example.viewmodel.ProgressViewModel
@@ -102,7 +97,6 @@ private enum class LibraryProgressTab(val label: String) {
     PROGRESS("Progress")
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProgressScreen(
     viewModel: ProgressViewModel,
@@ -110,18 +104,35 @@ fun ProgressScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshDateIfNeeded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val bottomDockPadding = LocalBottomDockPadding.current.coerceAtLeast(24.dp)
     var activeTab by rememberSaveable { mutableStateOf(LibraryProgressTab.LIBRARY) }
-    var newTaskText by remember { mutableStateOf("") }
-    var newTaskTopic by remember { mutableStateOf("DSA") }
     var showImportCourseDialog by remember { mutableStateOf(false) }
     var importPlaylistUrlText by remember { mutableStateOf("") }
-    var importTopicTag by remember { mutableStateOf("DSA") }
+    var importTopicTag by remember(state.topicTags) {
+        mutableStateOf(state.topicTags.firstOrNull() ?: "General")
+    }
 
-    LazyColumn(
+    Box(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 148.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 820.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomDockPadding),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         // Segmented Switcher: Library | Progress
         item(key = "lib_progress_segmented") {
             Surface(
@@ -175,75 +186,16 @@ fun ProgressScreen(
         if (state.statusBanner != null) {
             item(key = "library_status_banner") {
                 state.statusBanner?.let { banner ->
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = banner,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { viewModel.dismissBanner() },
-                                modifier = Modifier.size(22.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Dismiss",
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-                    }
+                    DismissibleStatusBanner(
+                        message = banner,
+                        onDismiss = { viewModel.dismissBanner() }
+                    )
                 }
             }
         }
 
         if (activeTab == LibraryProgressTab.LIBRARY) {
-            // Quick Library Stats Strip
-            item(key = "library_kpi_row") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    BentoStatCard(
-                        label = "Offline",
-                        value = "${state.downloadedLectures.size}",
-                        icon = Icons.Filled.DownloadDone,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        badgeBg = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.weight(1f)
-                    )
-                    BentoStatCard(
-                        label = "Saved",
-                        value = "${state.savedQueueVideos.size}",
-                        icon = Icons.Filled.Bookmark,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        badgeBg = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    BentoStatCard(
-                        label = "History",
-                        value = "${state.watchHistoryVideos.size}",
-                        icon = Icons.Filled.History,
-                        tint = MaterialTheme.colorScheme.primary,
-                        badgeBg = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            // Offline Downloads (FluxTube Native MediaMuxer MP4 / M4A)
+            // Offline Downloads (Native MediaMuxer MP4 / M4A)
             if (state.downloadedLectures.isNotEmpty()) {
                 item(key = "library_downloads_header") {
                     StudioSectionLabel("Offline Downloads (${state.downloadedLectures.size})")
@@ -311,7 +263,21 @@ fun ProgressScreen(
 
             // Saved / Watch Later Queue
             item(key = "library_saved_header") {
-                StudioSectionLabel("Saved Watch-Later Queue (${state.savedQueueVideos.size})")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StudioSectionLabel("Saved Watch-Later Queue (${state.savedQueueVideos.size})")
+                    if (state.savedQueueVideos.any { it.isCompleted }) {
+                        TextButton(
+                            onClick = { viewModel.clearCompletedFromQueue() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                        ) {
+                            Text("Clear completed", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
             }
 
             if (state.savedQueueVideos.isEmpty()) {
@@ -437,164 +403,9 @@ fun ProgressScreen(
                 }
             }
 
-            // Daily Coding Checklist
-            item(key = "progress_checklist") {
-                Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        StudioSectionLabel("Daily Coding Checklist")
-
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Box(modifier = Modifier.weight(1f)) {
-                                    if (newTaskText.isEmpty()) {
-                                        Text(
-                                            text = "Add a coding task, e.g. Solve 2 DP problems...",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = newTaskText,
-                                        onValueChange = { newTaskText = it },
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("checklist_task_input")
-                                    )
-                                }
-                                Surface(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .testTag("add_checklist_task_button")
-                                        .clickable(enabled = newTaskText.isNotBlank()) {
-                                            viewModel.addChecklistTask(newTaskText, newTaskTopic)
-                                            newTaskText = ""
-                                        },
-                                    shape = CircleShape,
-                                    color = if (newTaskText.isNotBlank()) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainerHigh
-                                    }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Add,
-                                            contentDescription = "Add task",
-                                            tint = if (newTaskText.isNotBlank()) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        WrapChipRow(horizontalSpacing = 6.dp, verticalSpacing = 6.dp) {
-                            listOf("DSA", "Web Dev", "Python", "Android", "Routine").forEach { tag ->
-                                StudioPill(
-                                    label = tag,
-                                    selected = newTaskTopic == tag,
-                                    onClick = { newTaskTopic = tag }
-                                )
-                            }
-                        }
-
-                        if (state.todayTasks.isEmpty()) {
-                            Text(
-                                text = "No coding tasks yet for today.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 6.dp)
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                state.todayTasks.forEach { task ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            StudioCheckCircle(
-                                                checked = task.isCompleted,
-                                                onToggle = { viewModel.toggleChecklistTask(task) },
-                                                contentDescription = "Toggle ${task.title}",
-                                                modifier = Modifier.testTag("checklist_checkbox_${task.id}")
-                                            )
-                                            Column(modifier = Modifier.padding(start = 4.dp)) {
-                                                Text(
-                                                    text = task.title,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = if (task.isCompleted) {
-                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                    } else {
-                                                        MaterialTheme.colorScheme.onSurface
-                                                    },
-                                                    textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None
-                                                )
-                                                Text(
-                                                    text = task.topicTag,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.deleteChecklistTask(task.id) },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.DeleteOutline,
-                                                contentDescription = "Delete task",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             item(key = "progress_mastery") {
                 MasteryProgressCard(
-                    topicMasteryCards = state.topicMasteryCards,
-                    smartCourses = state.smartCourses,
-                    onOpenCourse = { viewModel.openPlaylist(it.playlist) }
+                    topicMasteryCards = state.topicMasteryCards
                 )
             }
 
@@ -611,181 +422,26 @@ fun ProgressScreen(
             }
         }
     }
+    }
 
     // Playlist Lectures Bottom Sheet when tapping any Smart Course in Library
     state.activePlaylist?.let { playlist ->
         val matchedCourse = remember(state.smartCourses, playlist.playlistUrl) {
             state.smartCourses.firstOrNull { it.playlist.playlistUrl == playlist.playlistUrl }
         }
-        val sheetTotal = maxOf(playlist.videoCount, state.activePlaylistVideos.size)
-        val sheetCompleted = maxOf(
-            playlist.completedCount,
-            state.activePlaylistVideos.count { it.isCompleted }
+        PlaylistLecturesBottomSheet(
+            playlist = playlist,
+            videos = state.activePlaylistVideos,
+            isLoading = state.isPlaylistLoading,
+            onDismiss = { viewModel.closePlaylist() },
+            onOpenVideo = { video ->
+                onOpenVideo(video.videoId, (video.lastWatchedPositionMs / 1000L).coerceAtLeast(0L))
+            },
+            onToggleQueue = { video -> viewModel.toggleVideoQueued(video) },
+            showMasteryProgress = true,
+            masteryStageLabel = matchedCourse?.masteryStage,
+            onToggleCompleted = { video -> viewModel.togglePlaylistVideoCompleted(video) }
         )
-        val sheetFrac = if (sheetTotal > 0) (sheetCompleted.toFloat() / sheetTotal).coerceIn(0f, 1f) else 0f
-        val sheetNext = state.activePlaylistVideos.firstOrNull { !it.isCompleted && it.lastWatchedPositionMs > 5000L }
-            ?: state.activePlaylistVideos.firstOrNull { !it.isCompleted }
-
-        ModalBottomSheet(
-            onDismissRequest = { viewModel.closePlaylist() },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = playlist.title,
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${playlist.channelName} · $sheetCompleted/$sheetTotal lectures · ${(sheetFrac * 100).toInt()}% mastery",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = matchedCourse?.masteryStage ?: "${(sheetFrac * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-
-                LinearProgressIndicator(
-                    progress = { sheetFrac },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(CircleShape),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerLow
-                )
-
-                if (sheetNext != null) {
-                    Button(
-                        onClick = {
-                            viewModel.closePlaylist()
-                            onOpenVideo(sheetNext.videoId, (sheetNext.lastWatchedPositionMs / 1000L).coerceAtLeast(0L))
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Continue: ${sheetNext.title}",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (state.isPlaylistLoading && state.activePlaylistVideos.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(140.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(strokeWidth = 2.5.dp)
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(360.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(state.activePlaylistVideos, key = { it.videoId }) { video ->
-                            Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(MaterialTheme.shapes.medium)
-                                    .clickable {
-                                        viewModel.closePlaylist()
-                                        onOpenVideo(video.videoId, (video.lastWatchedPositionMs / 1000L).coerceAtLeast(0L))
-                                    },
-                                shape = MaterialTheme.shapes.medium,
-                                color = if (video.isCompleted) {
-                                    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    StudioCheckCircle(
-                                        checked = video.isCompleted,
-                                        onToggle = { viewModel.togglePlaylistVideoCompleted(video) },
-                                        contentDescription = "Mark ${video.title} completed"
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = video.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (video.isCompleted) {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        val metaText = buildList {
-                                            if (video.durationSeconds > 0L) add(formatDurationSeconds(video.durationSeconds))
-                                            if (!video.isCompleted && video.lastWatchedPositionMs > 5000L) {
-                                                add("Resume ${formatTimestampSeconds(video.lastWatchedPositionMs / 1000L)}")
-                                            }
-                                            if (video.isCompleted) add("Completed")
-                                        }.joinToString(" · ")
-                                        if (metaText.isNotBlank()) {
-                                            Text(
-                                                text = metaText,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = if (video.isCompleted) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                    IconButton(onClick = { viewModel.toggleVideoQueued(video) }) {
-                                        Icon(
-                                            imageVector = if (video.isQueued) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                            contentDescription = "Toggle queue",
-                                            tint = if (video.isQueued) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     if (showImportCourseDialog) {
@@ -809,7 +465,7 @@ fun ProgressScreen(
                             .testTag("import_playlist_url_input")
                     )
                     WrapChipRow(horizontalSpacing = 6.dp, verticalSpacing = 6.dp) {
-                        listOf("DSA", "Web Dev", "Python", "AI/ML", "Math", "Core CS", "General").forEach { tag ->
+                        state.topicTags.forEach { tag ->
                             StudioPill(
                                 label = tag,
                                 selected = importTopicTag == tag,
@@ -883,7 +539,7 @@ private fun OfflineDownloadRow(
                         contentScale = ContentScale.Crop
                     )
                     if (download.isAudioOnly) {
-                        Surface(shape = CircleShape, color = Color(0xBB101114)) {
+                        Surface(shape = CircleShape, color = MediaHudBackdrop) {
                             Icon(
                                 imageVector = Icons.Filled.Headphones,
                                 contentDescription = "Audio",
@@ -936,7 +592,7 @@ private fun OfflineDownloadRow(
                 }
 
                 if (isDone) {
-                    IconButton(onClick = onSaveToDevice, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onSaveToDevice, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Filled.SaveAlt,
                             contentDescription = "Save to device Movies/Music",
@@ -945,7 +601,7 @@ private fun OfflineDownloadRow(
                         )
                     }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
                         contentDescription = "Delete download",
@@ -1013,7 +669,7 @@ private fun LibraryVideoRow(
                             .align(Alignment.BottomEnd)
                             .padding(5.dp),
                         shape = MaterialTheme.shapes.extraSmall,
-                        color = Color(0xCC0D0E10)
+                        color = MediaHudBackdrop
                     ) {
                         Text(
                             text = formatDurationSeconds(video.durationSeconds),
@@ -1031,7 +687,7 @@ private fun LibraryVideoRow(
                             .fillMaxWidth()
                             .height(3.dp),
                         color = MaterialTheme.colorScheme.primary,
-                        trackColor = Color(0x66000000)
+                        trackColor = MediaTrackScrim
                     )
                 }
             }
@@ -1065,13 +721,13 @@ private fun LibraryVideoRow(
 
             IconButton(
                 onClick = onToggleSave,
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Bookmark,
-                    contentDescription = if (video.isQueued) "Saved" else "Save",
-                    tint = if (video.isQueued) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    modifier = Modifier.size(19.dp)
+                    imageVector = if (video.isQueued) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                    contentDescription = if (video.isQueued) "Remove from queue" else "Save to queue",
+                    tint = if (video.isQueued) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -1181,7 +837,7 @@ private fun SmartCoursePlaylistCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
                         contentDescription = "Remove playlist",
@@ -1231,9 +887,7 @@ private fun SmartCoursePlaylistCard(
 
 @Composable
 private fun MasteryProgressCard(
-    topicMasteryCards: List<TopicMasteryProgress>,
-    smartCourses: List<SmartCourseProgress>,
-    onOpenCourse: (SmartCourseProgress) -> Unit
+    topicMasteryCards: List<TopicMasteryProgress>
 ) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -1251,7 +905,7 @@ private fun MasteryProgressCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                StudioSectionLabel("Track & Course Mastery")
+                StudioSectionLabel("Track Mastery")
                 Text(
                     text = "${topicMasteryCards.size} topics",
                     style = MaterialTheme.typography.labelSmall,
@@ -1313,61 +967,6 @@ private fun MasteryProgressCard(
                                 color = MaterialTheme.colorScheme.primary,
                                 trackColor = MaterialTheme.colorScheme.surfaceContainerLow
                             )
-                        }
-                    }
-                }
-            }
-
-            if (smartCourses.isNotEmpty()) {
-                StudioSectionLabel("Enrolled Courses (${smartCourses.size})")
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    smartCourses.take(4).forEach { course ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable { onOpenCourse(course) },
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = course.playlist.title,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                    )
-                                    Text(
-                                        text = "${course.masteryPercent}%",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { course.progressFraction },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(CircleShape),
-                                    color = MaterialTheme.colorScheme.primary,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                )
-                            }
                         }
                     }
                 }
